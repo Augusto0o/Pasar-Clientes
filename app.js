@@ -1,0 +1,873 @@
+/* ═══════════════════════════════════════════════════════════
+   PASAR CLIENTES — de la base vieja de la gestión a la nueva.
+   · La base VIEJA solo se lee (únicamente pedidos GET). Nunca se le escribe.
+   · Lo que revisás se guarda en este dispositivo y en una tabla
+     provisoria de la base nueva (migra_avance), para seguir en la PC
+     o en el teléfono. Nada se pasa a las tablas de verdad hasta
+     "Subir todo".
+   ═══════════════════════════════════════════════════════════ */
+
+var VIEJA = { url: 'https://mcobunyyuahxtjkykfby.supabase.co', key: 'sb_publishable_BWiNB58kOu1NQOXbFZPbQw_N-BOcaDn' };   // clave pública (no es secreta)
+var NUEVA = { url: 'https://jharcetzwyyispzkkfve.supabase.co', key: 'sb_publishable_1UNkmsVoaXuz8ZQNcsy9MA_g_CuBRq5' };
+var CENTRO = [-34.81, -58.27];   // Florencio Varela, si un cliente no tiene punto
+
+var D = { clientes: [], remitos: [], pagos: [], config: [], compras: [], gastos: [], tareas: [] };   // base vieja (memoria)
+var AV = leerLS('pc_avance', {});      // { num: {estado, datos, actualizado} }
+var PEND = leerLS('pc_pend', {});      // nums que faltan subir a migra_avance
+var UI = { pest: 'clientes', filtro: 'pendiente', busca: '', sel: null };
+var IDX = {};                          // índices calculados
+
+/* ── utilidades ─────────────────────────────────────────── */
+function leerLS(k, d) { try { var v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } }
+function guardarLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function plata(n) { return '$' + Math.round(+n || 0).toLocaleString('es-AR'); }
+var _normM = new Map();
+function norm(s) { s = String(s || ''); var v = _normM.get(s); if (v === undefined) { v = norm0(s); if (_normM.size < 50000) _normM.set(s, v); } return v; }
+function norm0(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+function json(v) { if (v == null || v === '') return null; if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch (e) { return null; } }
+function aviso(t, error) { var a = $('aviso'); a.textContent = t; a.className = 'aviso' + (error ? ' error' : ''); a.hidden = false; clearTimeout(aviso._t); aviso._t = setTimeout(function () { a.hidden = true; }, 3200); }
+function dispositivo() { return /iPhone|Android/i.test(navigator.userAgent) ? 'teléfono' : 'compu'; }
+
+/* dd/mm/aa, dd/mm/aaaa o aaaa-mm-dd → aaaa-mm-dd */
+function iso(v) {
+  if (!v) return null;
+  var s = String(v).trim(), m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[1] + '-' + m[2] + '-' + m[3];
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (!m) return null;
+  var a = +m[3]; if (a < 100) a += 2000;
+  return a + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
+}
+function fechaCorta(v) { var i = iso(v); return i ? i.slice(8) + '/' + i.slice(5, 7) + '/' + i.slice(2, 4) : '—'; }
+function parecido(a, b) {
+  a = norm(a); b = norm(b);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if ((' ' + a + ' ').indexOf(' ' + b + ' ') !== -1 || (' ' + b + ' ').indexOf(' ' + a + ' ') !== -1) return .85;
+  var ta = a.split(' '), tb = b.split(' '), comun = ta.filter(function (t) { return t.length > 2 && tb.indexOf(t) !== -1; }).length;
+  return comun / Math.max(ta.length, tb.length);
+}
+
+/* ── sesiones y pedidos ─────────────────────────────────── */
+function ses(base) { return leerLS('pc_ses_' + base, null); }
+async function entrar(base, email, clave) {
+  var b = base === 'vieja' ? VIEJA : NUEVA;
+  var r = await fetch(b.url + '/auth/v1/token?grant_type=password', {
+    method: 'POST', headers: { apikey: b.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email, password: clave })
+  });
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) throw new Error(d.error_description || d.msg || 'No se pudo entrar');
+  d.vence = Date.now() + (d.expires_in || 3600) * 1000;
+  guardarLS('pc_ses_' + base, d);
+}
+async function token(base) {
+  var s = ses(base), b = base === 'vieja' ? VIEJA : NUEVA;
+  if (!s) throw new Error('Falta iniciar sesión en la base ' + base);
+  if (Date.now() > s.vence - 60000) {
+    var r = await fetch(b.url + '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST', headers: { apikey: b.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: s.refresh_token })
+    });
+    if (!r.ok) { localStorage.removeItem('pc_ses_' + base); throw new Error('Se cerró la sesión de la base ' + base); }
+    s = await r.json(); s.vence = Date.now() + (s.expires_in || 3600) * 1000;
+    guardarLS('pc_ses_' + base, s);
+  }
+  return s.access_token;
+}
+/* Base vieja: SOLO lectura. No existe otra función que le hable. */
+async function leerVieja(tabla) {
+  var filas = [], desde = 0;
+  for (;;) {
+    var r = await fetch(VIEJA.url + '/rest/v1/' + tabla + '?select=*&order=' + (tabla === 'config' ? 'key' : tabla === 'clientes' ? 'num' : 'id') + '.asc&limit=1000&offset=' + desde, {
+      method: 'GET', headers: { apikey: VIEJA.key, Authorization: 'Bearer ' + await token('vieja') }
+    });
+    if (!r.ok) throw new Error('Base vieja (' + tabla + '): ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    var lote = await r.json();
+    filas = filas.concat(lote);
+    if (lote.length < 1000) return filas;
+    desde += 1000;
+  }
+}
+async function nueva(ruta, op) {
+  op = op || {};
+  var h = { apikey: NUEVA.key, Authorization: 'Bearer ' + await token('nueva'), 'Content-Type': 'application/json' };
+  if (op.prefer) h.Prefer = op.prefer;
+  var r = await fetch(NUEVA.url + '/rest/v1/' + ruta, { method: op.method || 'GET', headers: h, body: op.body ? JSON.stringify(op.body) : undefined });
+  if (!r.ok) throw new Error('Base nueva: ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  var t = await r.text();
+  return t ? JSON.parse(t) : null;
+}
+
+/* ── avance (local + tabla provisoria) ──────────────────── */
+function av(num) { return AV[num] || { estado: 'pendiente', datos: {} }; }
+function cambiarAv(num, cambio) {
+  var a = av(num);
+  AV[num] = { estado: cambio.estado || a.estado, datos: Object.assign({}, a.datos, cambio.datos || {}), actualizado: new Date().toISOString() };
+  PEND[num] = 1;
+  guardarLS('pc_avance', AV); guardarLS('pc_pend', PEND);
+  programarSync();
+}
+var _sync = null;
+function programarSync() { clearTimeout(_sync); _sync = setTimeout(sincronizar, 1500); pintarSync(); }
+function pintarSync(txt) {
+  var n = Object.keys(PEND).length;
+  $('sync').textContent = txt || (n ? (navigator.onLine ? 'Guardando ' + n + '…' : n + ' sin subir (sin señal)') : 'Todo guardado');
+}
+async function sincronizar() {
+  if (!ses('nueva')) return;
+  try {
+    var nums = Object.keys(PEND);
+    if (nums.length) {
+      var filas = nums.map(function (n) { var a = AV[n]; return { num: +n, estado: a.estado, datos: a.datos, actualizado: a.actualizado, dispositivo: dispositivo() }; });
+      await nueva('migra_avance?on_conflict=num', { method: 'POST', body: filas, prefer: 'resolution=merge-duplicates,return=minimal' });
+      nums.forEach(function (n) { if (AV[n] && filas.find(function (f) { return f.num === +n; }).actualizado === AV[n].actualizado) delete PEND[n]; });
+      guardarLS('pc_pend', PEND);
+    }
+    /* Traer lo que se hizo en el otro dispositivo */
+    var remotas = await nueva('migra_avance?select=*');
+    var cambio = false;
+    remotas.forEach(function (f) {
+      if (f.num < 0) return;
+      var loc = AV[f.num];
+      if (!loc || (f.actualizado > (loc.actualizado || '') && !PEND[f.num])) { AV[f.num] = { estado: f.estado, datos: f.datos || {}, actualizado: f.actualizado }; cambio = true; }
+    });
+    if (cambio) { guardarLS('pc_avance', AV); indexar(); pintar(); }
+    pintarSync();
+  } catch (e) { pintarSync(navigator.onLine ? 'No se pudo guardar en la base: reintenta solo' : 'Sin señal: queda en el teléfono'); }
+}
+window.addEventListener('online', sincronizar);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) sincronizar(); });
+setInterval(sincronizar, 60000);
+
+/* ── datos del cliente ya corregido ─────────────────────── */
+function rutaDe(c) { return json(c.ruta) || {}; }
+function cliente(num) {
+  var c = IDX.porNum[num]; if (!c) return null;
+  var d = av(num).datos || {}, r = rutaDe(c);
+  return {
+    num: c.num, num_str: provisorio(c.num), cod_viejo: c.num_str || '', fecha: c.fecha, created_at: c.created_at,
+    local: nombreLocal(d.local != null ? d.local : c.local), duenio: titulo(d.duenio != null ? d.duenio : c.duenio),
+    rubro: rubroCanon(d.rubro != null ? d.rubro : c.rubro), dir: titulo(d.dir != null ? d.dir : c.dir), loc: titulo(d.loc != null ? d.loc : c.loc),
+    tel: d.tel != null ? d.tel : c.tel, tel2: d.tel2 != null ? d.tel2 : c.tel2,
+    horarios: Array.isArray(d.horarios) ? d.horarios : (Array.isArray(r.horarios) ? r.horarios : []), ruta_notas: d.ruta_notas != null ? d.ruta_notas : (r.notas || ''),
+    exhibidores: d.exhibidores != null ? d.exhibidores : c.exhibidores, activo: c.activo !== false,
+    avisar_antes: c.avisar_antes, aviso_aumento: c.aviso_aumento, aviso_aumento_fecha: c.aviso_aumento_fecha,
+    lat: d.lat, lng: d.lng, punto: d.punto, grupo: titulo(d.grupo || '') || ''
+  };
+}
+/* A qué cliente queda cada remito, con lo corregido a mano */
+function duenoRemito(r) {
+  var v = IDX.vinculo[r.id];
+  if (v !== undefined) return v;                 // null = sin cliente a propósito
+  return r.cliente_num != null && IDX.porNum[r.cliente_num] ? r.cliente_num : null;
+}
+function remitosDe(num) { return (IDX.remPor[num] || []).slice(); }
+function partes(r) {
+  var arr = json(r.pagos_detalle);
+  if (Array.isArray(arr) && arr.length) return arr.map(function (p) { return { tipo: p.tipo || 'sin_definir', monto: +p.monto || 0, vieja: false }; });
+  var t = +r.total || 0, m2 = +r.pago2_monto || 0;
+  if (r.pago2_tipo && m2 > 0 && m2 < t) return [{ tipo: r.pago || 'sin_definir', monto: t - m2, vieja: !!r.saldado }, { tipo: r.pago2_tipo, monto: m2, vieja: false }];
+  return [{ tipo: r.pago || 'sin_definir', monto: t, vieja: !!r.saldado }];
+}
+function deuda(r) { return partes(r).reduce(function (s, p) { return s + (p.tipo === 'deuda' && !p.vieja ? p.monto : 0); }, 0); }
+/* Contra el nombre nuevo y el de la base vieja: cambiar el nombre no tiene que marcar remitos como ajenos */
+function parecidoCli(nombre, num) { return Math.max(parecido(nombre, cliente(num).local), parecido(nombre, IDX.porNum[num].local)); }
+function posibles(num) {
+  var c = cliente(num);
+  return IDX.sueltos.filter(function (r) { return duenoRemito(r) == null && IDX.vinculo[r.id] !== null && parecido(r.cliente_nombre, c.local) >= .6; });
+}
+function problemas(num) {
+  var c = cliente(num), p = [];
+  if (!norm(c.local)) p.push('No tiene nombre');
+  if (!norm(c.dir)) p.push('No tiene dirección');
+  if (!String(c.tel || '').replace(/\D/g, '')) p.push('No tiene teléfono');
+  if (c.lat == null) p.push('No tiene punto en el mapa');
+  var dup = IDX.dups[num]; if (dup) p.push('Puede estar repetido con ' + dup.map(function (n) { return provisorio(n) + ' ' + cliente(n).local; }).join(', '));
+  var pos = posibles(num).length; if (pos) p.push(pos + (pos === 1 ? ' remito sin cliente parece' : ' remitos sin cliente parecen') + ' de este cliente');
+  var raros = remitosDe(num).filter(function (r) { return parecidoCli(r.cliente_nombre, num) < .5; }).length;
+  if (raros) p.push(raros + (raros === 1 ? ' remito tiene' : ' remitos tienen') + ' otro nombre');
+  return p;
+}
+
+function indexar() {
+  IDX.porNum = {}; D.clientes.forEach(function (c) { IDX.porNum[c.num] = c; });
+  IDX.vinculo = {};   // remito id → num (o null)
+  Object.keys(AV).forEach(function (n) {
+    var d = AV[n].datos || {};
+    (d.agregar || []).forEach(function (id) { IDX.vinculo[id] = +n; });
+    (d.quitar || []).forEach(function (id) { if (IDX.vinculo[id] === undefined) IDX.vinculo[id] = null; });
+  });
+  IDX.remPor = {};
+  D.remitos.forEach(function (r) { var d = duenoRemito(r); if (d != null) (IDX.remPor[d] = IDX.remPor[d] || []).push(r); });
+  IDX.sueltos = D.remitos.filter(function (r) { return r.cliente_num == null || !IDX.porNum[r.cliente_num]; });
+  /* Posibles repetidos: mismo nombre y misma dirección */
+  var vistos = {}; IDX.dups = {};
+  D.clientes.forEach(function (c) {
+    var k = norm(c.local) + '|' + norm(c.dir).replace(/\D/g, '');
+    if (!norm(c.local)) return;
+    (vistos[k] = vistos[k] || []).push(c.num);
+  });
+  Object.keys(vistos).forEach(function (k) { var l = vistos[k]; if (l.length > 1) l.forEach(function (n) { IDX.dups[n] = l.filter(function (x) { return x !== n; }); }); });
+  IDX.orden = D.clientes.slice().sort(function (a, b) {
+    return norm(nombreLocal(a.local)).localeCompare(norm(nombreLocal(b.local)), 'es') || a.num - b.num;
+}).map(function (c) { return c.num; });
+}
+
+/* ── pantallas ──────────────────────────────────────────── */
+function pintar() {
+  if (!IDX.porNum) return;
+  document.querySelectorAll('#pestanas button').forEach(function (b) { b.classList.toggle('activa', b.dataset.p === UI.pest); });
+  document.body.classList.toggle('en-ficha', UI.pest === 'clientes' && UI.sel != null && UI.movil);
+  if (UI.pest === 'clientes') pintarClientes();
+  else if (UI.pest === 'sueltos') pintarSueltos();
+  else pintarSubir();
+}
+
+function pintarLogin() {
+  var sv = ses('vieja'), sn = ses('nueva');
+  $('app').innerHTML = '<div class="caja">' +
+    '<div class="tarjeta"><h2>1 · Base nueva</h2><p>Con tu usuario de la base nueva. Ahí se guarda lo que vas revisando, para seguir en la compu o en el teléfono.</p>' +
+    (sn ? '<div class="ok-linea">✓ Sesión iniciada</div>' :
+      '<label class="campo"><span>Email</span><input id="en" type="email" autocomplete="username"></label>' +
+      '<label class="campo"><span>Contraseña</span><input id="cn" type="password" autocomplete="current-password"></label>' +
+      '<button class="btn prim" onclick="login(\'nueva\')">Entrar</button>') + '</div>' +
+    '<div class="tarjeta"><h2>2 · Base vieja (solo se lee)</h2><p>Con el usuario de siempre de la gestión. Esta página nunca le cambia nada.</p>' +
+    (sv ? '<div class="ok-linea">✓ Sesión iniciada</div>' :
+      (VIEJA.key ? '' : '<label class="campo"><span>Clave pública de la base vieja (Supabase → Settings → API Keys → Publishable key). Se pega una sola vez.</span><input id="kv" autocomplete="off"></label>') +
+      '<label class="campo"><span>Email</span><input id="ev" type="email" autocomplete="username"></label>' +
+      '<label class="campo"><span>Contraseña</span><input id="cv" type="password" autocomplete="current-password"></label>' +
+      '<button class="btn prim" onclick="login(\'vieja\')"' + (sn ? '' : ' disabled') + '>Entrar</button>') + '</div></div>';
+}
+async function login(base) {
+  try {
+    if (base === 'vieja' && !VIEJA.key) {
+      VIEJA.key = $('kv').value.trim();
+      if (!VIEJA.key) return aviso('Falta la clave pública de la base vieja', true);
+    }
+    await entrar(base, $(base === 'vieja' ? 'ev' : 'en').value.trim(), $(base === 'vieja' ? 'cv' : 'cn').value);
+    if (base === 'vieja') {   // la clave pública queda en la tabla provisoria, así el otro dispositivo no la pide
+      guardarLS('pc_clave_vieja', VIEJA.key);
+      await nueva('migra_avance?on_conflict=num', { method: 'POST', body: [{ num: -1, estado: 'ajustes', datos: { clave_vieja: VIEJA.key }, dispositivo: dispositivo() }], prefer: 'resolution=merge-duplicates,return=minimal' });
+    }
+    arrancar();
+  } catch (e) { aviso(e.message, true); }
+}
+
+async function arrancar() {
+  VIEJA.key = VIEJA.key || leerLS('pc_clave_vieja', '');
+  if (ses('nueva') && !VIEJA.key) {
+    try { var aj = await nueva('migra_avance?num=eq.-1&select=datos'); if (aj[0] && aj[0].datos.clave_vieja) { VIEJA.key = aj[0].datos.clave_vieja; guardarLS('pc_clave_vieja', VIEJA.key); } } catch (e) {}
+  }
+  if (!ses('nueva') || !ses('vieja')) return pintarLogin();
+  $('app').innerHTML = '<div class="cargando">Leyendo la base vieja… (solo lectura)</div>';
+  try {
+    var t = ['clientes', 'remitos', 'pagos', 'config', 'compras', 'gastos', 'tareas'];
+    var res = await Promise.all(t.map(function (x) { return leerVieja(x); }));
+    t.forEach(function (x, i) { D[x] = res[i]; });
+  } catch (e) {
+    $('app').innerHTML = '<div class="caja"><div class="tarjeta"><h2>No se pudo leer la base vieja</h2><p>' + esc(e.message) + '</p>' +
+      '<button class="btn" onclick="salir()">Volver a iniciar sesión</button></div></div>';
+    return;
+  }
+  $('pestanas').hidden = false;
+  indexar();
+  await sincronizar();
+  pintar();
+}
+function salir() { localStorage.removeItem('pc_ses_vieja'); localStorage.removeItem('pc_ses_nueva'); location.reload(); }
+
+/* Clientes */
+var FILTROS = [['pendiente', 'Por revisar'], ['problemas', 'Con avisos'], ['revisar', 'A revisar'], ['aprobado', 'Aprobados'], ['baja', 'De baja'], ['todos', 'Todos']];
+function visibles() {
+  var b = norm(UI.busca);
+  return IDX.orden.filter(function (n) {
+    var e = av(n).estado, c = cliente(n);
+    if (UI.filtro === 'problemas') { if (e !== 'pendiente' || !problemas(n).length) return false; }
+    else if (UI.filtro !== 'todos' && e !== UI.filtro) return false;
+    if (b) { var txt = norm([c.local, c.dir, c.loc, c.num_str, c.cod_viejo, c.tel, c.duenio, c.grupo].join(' ')); if (txt.indexOf(b) === -1) return false; }
+    return true;
+  });
+}
+function pintarClientes() {
+  var cuenta = { pendiente: 0, aprobado: 0, revisar: 0, baja: 0 };
+  IDX.orden.forEach(function (n) { cuenta[av(n).estado]++; });
+  var hechos = cuenta.aprobado + cuenta.baja, total = IDX.orden.length;
+  var lista = visibles();
+  if (!$('lista')) {
+    $('app').innerHTML = '<div class="dos"><section class="lista-col"><div class="lista-cab">' +
+      '<input id="busca" type="search" placeholder="Buscar nombre, dirección, teléfono o número" oninput="UI.busca=this.value;pintarLista()">' +
+      '<div class="chips" id="chips"></div><div class="progreso" id="prog"></div></div><div class="lista" id="lista"></div></section>' +
+      '<section class="ficha-col" id="ficha-col"></section></div>';
+    $('busca').value = UI.busca;
+  }
+  $('chips').innerHTML = FILTROS.map(function (f) {
+    var n = f[0] === 'todos' ? total : f[0] === 'problemas' ? '' : cuenta[f[0]];
+    return '<button class="chip' + (UI.filtro === f[0] ? ' activa' : '') + '" onclick="UI.filtro=\'' + f[0] + '\';pintarClientes()">' + f[1] + (n !== '' ? ' · ' + n : '') + '</button>';
+  }).join('');
+  $('prog').innerHTML = hechos + ' de ' + total + ' revisados' + (cuenta.revisar ? ' · ' + cuenta.revisar + ' a revisar' : '') +
+    '<div class="barra-prog"><i style="width:' + (total ? hechos / total * 100 : 0) + '%"></i></div>';
+  pintarLista(lista);
+  pintarFicha();
+}
+function pintarLista(lista) {
+  lista = lista || visibles();
+  var tope = 300;
+  $('lista').innerHTML = lista.length ? lista.slice(0, tope).map(function (n) {
+    var c = cliente(n), e = av(n).estado, pr = e === 'pendiente' ? problemas(n) : [];
+    return '<button class="item' + (UI.sel === n ? ' sel' : '') + '" onclick="abrir(' + n + ')">' +
+      '<div class="l1"><span class="punto ' + e + '"></span>' + esc(c.local || '(sin nombre)') + ' <span class="cod">' + esc(c.num_str) + '</span></div>' +
+      '<div class="l2">' + (c.grupo ? esc(c.grupo) + ' · ' : '') + esc([c.dir, c.loc].filter(Boolean).join(', ') || 'Sin dirección') + '</div>' +
+      (pr.length ? '<div class="marcas">' + pr.slice(0, 3).map(function (p) { return '<span class="m">' + esc(p) + '</span>'; }).join('') + '</div>' : '') +
+      '</button>';
+  }).join('') + (lista.length > tope ? '<div class="vacio">Y ' + (lista.length - tope) + ' más: buscá para encontrarlos.</div>' : '')
+    : '<div class="vacio">No hay clientes en esta lista.</div>';
+}
+function abrir(n) { UI.dirMano = false; UI.sel = n; UI.movil = innerWidth <= 860; pintar(); if (UI.movil) scrollTo(0, 0); }
+function volverLista() { UI.sel = null; pintar(); }
+
+var MAPA = null, PIN = null;
+function pintarFicha() {
+  var col = $('ficha-col');
+  if (MAPA) { MAPA.remove(); MAPA = null; }
+  if (UI.sel == null) { col.innerHTML = '<div class="vacio">Elegí un cliente de la lista.</div>'; return; }
+  var n = UI.sel, c = cliente(n), a = av(n), pr = problemas(n), rem = remitosDe(n), pos = posibles(n);
+  rem.sort(function (x, y) { return (iso(y.fecha) || '').localeCompare(iso(x.fecha) || '') || y.id - x.id; });
+  var deudaT = rem.reduce(function (s, r) { return s + deuda(r); }, 0);
+  var ultimo = rem[0];
+  function lista(k, et, ops) {
+    var v = c[k] == null ? '' : String(c[k]);
+    if (v && ops.indexOf(v) === -1) ops = ops.concat([v]);
+    return '<label class="campo"><span>' + et + '</span><select onchange="elegir(\'' + k + '\',this)">' +
+      '<option value=""' + (v ? '' : ' selected') + '>—</option>' +
+      ops.map(function (o) { return '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') +
+      '<option value="__otro">+ Otro…</option></select></label>';
+  }
+  function campo(k, et, tipo) { return '<label class="campo"><span>' + et + '</span><input data-k="' + k + '" ' + (tipo ? 'type="' + tipo + '" ' : '') + 'value="' + esc(c[k]) + '" onchange="editar(\'' + k + '\',this.value)"' + (k === 'local' || k === 'duenio' ? ' autocapitalize="words"' : '') + '></label>'; }
+  col.innerHTML = '<div class="ficha">' +
+    '<button class="btn chico volver" onclick="volverLista()">‹ Volver a la lista</button>' +
+    '<h1>' + esc(c.local || '(sin nombre)') + '</h1>' +
+    '<div class="sub">Cliente provisorio <b>' + esc(c.num_str) + '</b>' + (c.cod_viejo ? ' · antes ' + esc(c.cod_viejo) : '') + ' · alta ' + fechaCorta(c.fecha || c.created_at) +
+      ' &nbsp;<span class="estado ' + a.estado + '">' + { pendiente: 'Por revisar', aprobado: 'Aprobado', revisar: 'A revisar', baja: 'De baja' }[a.estado] + '</span>' +
+      (c.activo ? '' : ' <span class="estado">Inactivo en la gestión</span>') + '</div>' +
+    (pr.length ? '<div class="problemas"><b>Para mirar:</b><ul>' + pr.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></div>' : '') +
+    '<div class="tarjeta"><h2>Datos</h2>' +
+      '<div class="fila">' + lista('rubro', 'Rubro', opcionesRubro()) + campo('duenio', 'Dueño/a') + '</div>' +
+      campo('local', 'Nombre del local') + botonRubro(c) +
+      '<label class="campo"><span>Dirección <small id="dir-ayuda">' + (UI.dirMano ? '· escribila como quieras; el pin no se mueve' : '· sale del pin del mapa') + '</small></span>' +
+        '<div class="con-boton"><input id="dir" value="' + esc(c.dir) + '"' + (UI.dirMano ? '' : ' readonly class="solo-lectura"') + ' onchange="editar(\'dir\',this.value)">' +
+        '<button class="btn chico" id="btn-mano" onclick="dirMano()">' + (UI.dirMano ? 'Listo' : 'Poner a mano') + '</button>' +
+        '<button class="btn chico" id="btn-pin" onclick="dirDelPinYa()"' + (UI.dirMano ? '' : ' hidden') + '>Usar la del pin</button></div></label>' +
+      auto('loc', 'Localidad', opciones('loc')) +
+      grupoHTML(n) +
+      horariosHTML(c) +
+      '<div class="fila">' + campo('tel', 'Teléfono', 'tel') + campo('tel2', 'Otro teléfono', 'tel') + '</div>' +
+      '<div class="fila">' + lista('exhibidores', 'Exhibidores', ['0', '1', '2', '3', '4']) + '<span></span></div>' +
+      campo('ruta_notas', 'Notas de la ruta') +
+    '</div>' +
+    '<div class="tarjeta"><h2>En el mapa</h2><div class="mapa" id="mapa"></div>' +
+      '<div class="mapa-pie"><span id="pie-txt">' + textoPunto(c) + '</span></div>' +
+      '<label class="campo" style="margin-top:8px"><span>Coordenadas (se guardan en la ficha). Podés pegar las de Google Maps o un link de Google Maps.</span>' +
+        '<input id="coords" inputmode="decimal" value="' + (c.lat != null ? c.lat + ', ' + c.lng : '') + '" placeholder="-34.8123, -58.2765" onchange="pegarCoords(' + n + ',this.value)"></label>' +
+      '<div class="mapa-pie"><button class="btn chico" onclick="buscarDir(' + n + ')">Buscar por la dirección</button>' +
+        '<a class="btn chico" target="_blank" rel="noopener" href="' + urlGoogle(c) + '">Abrir en Google Maps</a>' +
+        '<button class="btn chico" onclick="verCalle(' + n + ')"' + (c.lat != null ? '' : ' disabled') + '>Ver la fachada (Street View)</button></div></div>' +
+    '<div class="tarjeta"><h2>Remitos</h2>' +
+      '<div class="resumen"><span><b>' + rem.length + '</b> remitos</span><span>Debe <b style="color:' + (deudaT ? 'var(--warn)' : 'inherit') + '">' + plata(deudaT) + '</b></span>' +
+      (ultimo ? '<span>Último: <b>' + fechaCorta(ultimo.fecha) + '</b></span>' : '') + '</div>' +
+      (rem.length ? rem.map(function (r) { return filaRemito(r, n); }).join('') : '<div class="vacio" style="padding:10px">No tiene remitos.</div>') +
+    '</div>' +
+    (pos.length ? '<div class="tarjeta"><h2>Remitos sin cliente que parecen de acá</h2><p>Tienen un nombre parecido. Si son de este cliente, vinculalos.</p>' +
+      pos.map(function (r) { return filaRemito(r, n, true); }).join('') +
+      '<div style="margin-top:8px"><button class="btn chico" onclick="vincularTodos(' + n + ')">Son todos de este cliente</button></div></div>' : '') +
+  '</div>' +
+  '<div class="acciones">' +
+    '<button class="btn" onclick="marcar(' + n + ',\'revisar\')">A revisar</button>' +
+    '<button class="btn" onclick="marcar(' + n + ',\'baja\')">De baja</button>' +
+    '<button class="btn ok" onclick="marcar(' + n + ',\'aprobado\')">Está bien · siguiente</button>' +
+  '</div>';
+  pintarMapa(n);
+}
+function filaRemito(r, n, posible) {
+  var prods = json(r.productos), u = +r.unidades || (Array.isArray(prods) ? prods.reduce(function (s, p) { return s + (+p.cant || 0); }, 0) : 0);
+  var mot = { sin_ventas: 'No vendió', cerrado: 'Estaba cerrado', retiro_exhibidor: 'Retiró el exhibidor', realizada: 'Visita' }[r.motivo];
+  var d = deuda(r), otroNombre = !posible && parecidoCli(r.cliente_nombre, n) < .5;
+  return '<div class="remito"><span class="f">' + fechaCorta(r.fecha || r.created_at) + '</span>' +
+    '<span class="d">' + (mot || (u + ' u.')) + ' · ' + esc(partes(r).filter(function (p) { return p.monto > 0; }).map(function (p) { return p.tipo; }).join(' + ') || '—') +
+      '<small>' + (otroNombre || posible ? 'A nombre de “' + esc(r.cliente_nombre) + '”' : '') + (r.notas ? ' ' + esc(r.notas) : '') + '</small></span>' +
+    '<span class="t">' + plata(r.total) + (d ? '<span class="deuda">debe ' + plata(d) + '</span>' : '') + '</span>' +
+    (posible ? '<button class="btn chico" onclick="vincular(' + r.id + ',' + n + ')">Es de acá</button>'
+      : otroNombre ? '<button class="btn chico" onclick="desvincular(' + r.id + ',' + n + ')">No es de acá</button>' : '') +
+    '</div>';
+}
+function pintarMapa(n) {
+  if (typeof L === 'undefined') { $('mapa').innerHTML = '<div class="vacio">El mapa necesita internet.</div>'; return; }
+  var c = cliente(n), hay = c.lat != null;
+  MAPA = L.map('mapa', { zoomControl: true }).setView(hay ? [c.lat, c.lng] : CENTRO, hay ? 17 : 12);
+  var calles = L.tileLayer('https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 21, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '© Google Maps' });
+  var sat = L.tileLayer('https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 21, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '© Google Maps' });
+  (leerLS('pc_capa', 'calles') === 'sat' ? sat : calles).addTo(MAPA);
+  L.control.layers({ 'Calles': calles, 'Satélite': sat }, null, { position: 'topright' }).addTo(MAPA);
+  MAPA.on('baselayerchange', function (e) { guardarLS('pc_capa', e.name === 'Satélite' ? 'sat' : 'calles'); });
+  if (hay) ponerPin(n, c.lat, c.lng);
+  MAPA.on('click', function (e) { guardarPunto(n, e.latlng.lat, e.latlng.lng, 'manual'); ponerPin(n, e.latlng.lat, e.latlng.lng); dirDelPin(n, e.latlng.lat, e.latlng.lng); });
+  if (typeof L !== 'undefined') setTimeout(function () { if (MAPA) MAPA.invalidateSize(); }, 50);
+  if (!hay && c.dir && !av(n).datos.sin_resultado) buscarDir(n, true);
+}
+function ponerPin(n, lat, lng) {
+  if (PIN && MAPA && MAPA.hasLayer(PIN)) MAPA.removeLayer(PIN);
+  PIN = L.marker([lat, lng], { draggable: true }).addTo(MAPA);
+  PIN.on('dragend', function () { var p = PIN.getLatLng(); guardarPunto(n, p.lat, p.lng, 'manual'); dirDelPin(n, p.lat, p.lng); });
+}
+function guardarPunto(n, lat, lng, origen) {
+  lat = +(+lat).toFixed(6); lng = +(+lng).toFixed(6);
+  cambiarAv(n, { datos: { lat: lat, lng: lng, punto: origen, sin_resultado: false } });
+  if (UI.sel === n) {
+    var ci = $('coords'); if (ci) ci.value = lat + ', ' + lng;
+    var pt = $('pie-txt'); if (pt) pt.textContent = textoPunto(cliente(n));
+    var sv = document.querySelector('[onclick^="verCalle"]'); if (sv) sv.disabled = false;
+  }
+  if (origen === 'manual') aviso('Coordenadas guardadas');
+}
+function textoPunto(c) {
+  return c.lat == null ? 'Sin punto: tocá el mapa donde está el local, buscalo por la dirección o pegá las coordenadas.'
+    : c.punto === 'manual' ? 'Punto puesto a mano.' : 'Punto buscado por la dirección: si está mal, arrastralo.';
+}
+function urlGoogle(c) {
+  if (c.lat != null) return 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng;
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([c.dir, c.loc, 'Buenos Aires'].filter(Boolean).join(', '));
+}
+/* Acepta "-34.81, -58.27", links de Google Maps (@lat,lng · q=lat,lng · !3dlat!4dlng) */
+function leerCoords(t) {
+  t = String(t || '').trim();
+  var m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || t.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/) ||
+          t.match(/[?&](?:q|query|ll|cbll|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i) || t.match(/^(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  var lat = +m[1], lng = +m[2];
+  if (lat > -56 && lat < -21 && lng > -74 && lng < -53) return [lat, lng];   // dentro de Argentina
+  return null;
+}
+function pegarCoords(n, t) {
+  if (!String(t).trim()) return;
+  var p = leerCoords(t);
+  if (!p) { aviso('No entiendo esas coordenadas. Ejemplo: -34.8123, -58.2765', true); return; }
+  guardarPunto(n, p[0], p[1], 'manual');
+  if (MAPA) { ponerPin(n, p[0], p[1]); MAPA.setView(p, 18); }
+  dirDelPin(n, p[0], p[1]);
+}
+function verCalle(n) {
+  var c = cliente(n); if (c.lat == null) return;
+  var fondo = document.createElement('div');
+  fondo.className = 'sv-fondo';
+  fondo.innerHTML = '<div class="sv-caja"><div class="sv-cab"><b>' + esc(c.local) + '</b><button class="btn chico" id="sv-cerrar">Cerrar</button></div>' +
+    '<iframe src="https://maps.google.com/maps?layer=c&cbll=' + c.lat + ',' + c.lng + '&cbp=11,0,0,0,0&output=svembed" allowfullscreen loading="lazy"></iframe></div>';
+  document.body.appendChild(fondo);
+  function cerrar() { fondo.remove(); }
+  fondo.addEventListener('click', function (e) { if (e.target === fondo) cerrar(); });
+  $('sv-cerrar').onclick = cerrar;
+}
+/* ── Mayúsculas prolijas ── */
+var CHICAS = ['de', 'del', 'y', 'e'];
+function titulo(s) {
+  if (s == null) return s;
+  s = String(s).replace(/\s+/g, ' ').trim();
+  return s.split(' ').map(function (w, i) {
+    if (!w) return w;
+    if (/^[A-ZÁÉÍÓÚÑ]{2,3}$/.test(w) && !/[aeiouáéíóú]/i.test(w.replace(/[^A-Za-zÁÉÍÓÚáéíóú]/g, '').slice(1))) return w;   // siglas: YPF, SRL
+    var l = w.toLocaleLowerCase('es');
+    if (i > 0 && CHICAS.indexOf(l) !== -1) return l;
+    return l.replace(/^([^a-záéíóúñü0-9]*)([a-záéíóúñü])/, function (m, a, b) { return a + b.toLocaleUpperCase('es'); });
+  }).join(' ');
+}
+/* Rubros bien escritos (con tilde) */
+var RUBROS = ['Perfumería', 'Peluquería', 'Kiosco', 'Farmacia', 'Librería', 'Mercería', 'Almacén', 'Barbería', 'Estética',
+  'Centro de Estética', 'Manicuría', 'Uñas', 'Bazar', 'Regalería', 'Lencería', 'Despensa', 'Polirrubro', 'Autoservicio',
+  'Supermercado', 'Minimercado', 'Drugstore', 'Cosmética', 'Maquillaje', 'Bijouterie', 'Juguetería', 'Ferretería', 'Óptica', 'Spa',
+  'Salón de Belleza', 'Veterinaria', 'Dietética', 'Papelería', 'Zapatería', 'Indumentaria', 'Tienda', 'Feria', 'Cotillón', 'Multirrubro'];
+function rubroCanon(s) {
+  if (s == null || !String(s).trim()) return s;
+  var n0 = norm(s), r = RUBROS.find(function (x) { return norm(x) === n0; });
+  return r || titulo(s);
+}
+/* Nombre: mayúsculas prolijas y, si arranca con un rubro, el rubro bien escrito */
+function nombreLocal(s) {
+  if (s == null) return s;
+  var t = titulo(s), n0 = norm(t);
+  var r = RUBROS.slice().sort(function (a, b) { return b.length - a.length; }).find(function (x) { var nx = norm(x); return n0 === nx || n0.indexOf(nx + ' ') === 0; });
+  if (r) t = r + t.slice(t.split(' ').slice(0, r.split(' ').length).join(' ').length);
+  return t;
+}
+function botonRubro(c) {
+  var r = c.rubro;
+  if (!r || norm(c.local).indexOf(norm(r)) === 0) return '<div id="boton-rubro"></div>';
+  return '<div id="boton-rubro" class="rubro-rapido"><button class="btn chico" onclick="rubroAdelante()">Poner “' + esc(r) + '” adelante → ' +
+    esc(r + ' ' + (c.local || '')) + '</button></div>';
+}
+function rubroAdelante() {
+  var c = cliente(UI.sel); if (!c.rubro) return;
+  var resto = c.local || '';
+  editar('local', c.rubro + ' ' + resto);
+  var i = document.querySelector('.ficha [data-k="local"]'); if (i) i.value = cliente(UI.sel).local;
+}
+function opcionesRubro() {
+  var set = {}; RUBROS.forEach(function (r) { set[r] = 1; });
+  IDX.orden.forEach(function (n) { var v = cliente(n).rubro; if (v) set[v] = 1; });
+  return Object.keys(set).sort(function (a, b) { return a.localeCompare(b, 'es'); });
+}
+/* Localidad: se escribe y va sugiriendo */
+function auto(k, et, ops) {
+  var c = cliente(UI.sel);
+  return '<label class="campo auto"><span>' + et + '</span><input data-k="' + k + '" value="' + esc(c[k]) + '" autocomplete="off" autocapitalize="words" ' +
+    'oninput="sugerir(this)" onfocus="sugerir(this)" onblur="setTimeout(function(){cerrarSug()},150)" onchange="editar(\'' + k + '\',this.value)" ' +
+    'onkeydown="if(event.key===\'Enter\'){this.blur()}"><div class="sugs" id="sugs-' + k + '" hidden></div></label>';
+}
+function sugerir(inp) {
+  var b = norm(inp.value), ops = opciones(inp.dataset.k);
+  var l = ops.filter(function (o) { return !b || norm(o).indexOf(b) === 0; })
+    .concat(ops.filter(function (o) { return b && norm(o).indexOf(b) > 0; })).slice(0, 8);
+  var box = $('sugs-' + inp.dataset.k);
+  if (!l.length || (l.length === 1 && norm(l[0]) === b)) { box.hidden = true; return; }
+  box.innerHTML = l.map(function (o) { return '<button type="button" onmousedown="event.preventDefault()" onclick="elegirSug(\'' + inp.dataset.k + '\',this.textContent)">' + esc(o) + '</button>'; }).join('');
+  box.hidden = false;
+}
+function elegirSug(k, v) { var i = document.querySelector('.ficha [data-k="' + k + '"]'); if (i) { i.value = v; } editar(k, v); cerrarSug(); }
+function cerrarSug() { document.querySelectorAll('.sugs').forEach(function (b) { b.hidden = true; }); }
+/* Horarios: mañana (9 a 13 si no tiene) y tarde opcional. Se guardan como "9:00-13:00" */
+function aHora(t) { var m = String(t || '').match(/(\d{1,2})[:.]?(\d{2})?/); return m ? String(+m[1]).padStart(2, '0') + ':' + (m[2] || '00') : ''; }
+function franjas(c) {
+  var l = (c.horarios || []).map(function (h) { var p = String(h).split('-'); return [aHora(p[0]), aHora(p[1])]; }).filter(function (p) { return p[0] && p[1]; });
+  return l.length ? l : [['09:00', '13:00']];
+}
+function horariosHTML(c) {
+  var f = franjas(c), tarde = f[1];
+  function fr(i, et, v) {
+    return '<div class="franja"><span>' + et + '</span><input type="time" value="' + v[0] + '" onchange="cambiarHora(' + i + ',0,this.value)"><span>a</span>' +
+      '<input type="time" value="' + v[1] + '" onchange="cambiarHora(' + i + ',1,this.value)"></div>';
+  }
+  return '<div class="campo"><span>Horario de atención' + ((c.horarios || []).length ? '' : ' (todavía no tenía: se guarda 9 a 13)') + '</span>' +
+    fr(0, 'Mañana', f[0]) +
+    (tarde ? fr(1, 'Tarde', tarde) + '<button class="btn chico" onclick="sinTarde()">Sacar la tarde</button>'
+      : '<button class="btn chico" onclick="conTarde()">+ Agregar horario de la tarde</button>') + '</div>';
+}
+function guardarFranjas(f) {
+  cambiarAv(UI.sel, { datos: { horarios: f.map(function (p) { return p[0].replace(/^0/, '') + '-' + p[1].replace(/^0/, ''); }) } });
+}
+function cambiarHora(i, j, v) { var f = franjas(cliente(UI.sel)); if (!f[i]) return; f[i][j] = aHora(v); guardarFranjas(f); }
+function conTarde() { var f = franjas(cliente(UI.sel)); f[1] = ['16:00', '20:00']; guardarFranjas(f); pintarFicha(); }
+function sinTarde() { var f = franjas(cliente(UI.sel)).slice(0, 1); guardarFranjas(f); pintarFicha(); }
+/* Dirección: sale del pin; "Poner a mano" la deja escribir sin mover el pin */
+function dirMano() {
+  UI.dirMano = !UI.dirMano;
+  var i = $('dir'); if (!i) return;
+  if (UI.dirMano) { i.readOnly = false; i.classList.remove('solo-lectura'); i.focus(); }
+  else { i.readOnly = true; i.classList.add('solo-lectura'); editar('dir', i.value); }
+  var b = $('btn-mano'); if (b) b.textContent = UI.dirMano ? 'Listo' : 'Poner a mano';
+  var bp = $('btn-pin'); if (bp) bp.hidden = !UI.dirMano;
+  var a = $('dir-ayuda'); if (a) a.textContent = UI.dirMano ? '· escribila como quieras; el pin no se mueve' : '· sale del pin del mapa';
+}
+async function dirDelPin(n, lat, lng) {
+  try {
+    var espera = 1100 - (Date.now() - _ultGeo); if (espera > 0) await new Promise(function (r) { setTimeout(r, espera); });
+    _ultGeo = Date.now();
+    var r = await fetch('https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&accept-language=es&lat=' + lat + '&lon=' + lng);
+    var d = await r.json(), a = (d && d.address) || {};
+    if (!a.road) return;
+    var c = cliente(n), numViejo = (String(c.dir || '').match(/\d+\s*$/) || [''])[0].trim();
+    var dir = titulo(a.road) + (a.house_number ? ' ' + a.house_number : numViejo ? ' ' + numViejo : '');
+    editar2(n, 'dir', dir);
+    var loc = a.town || a.city || a.village || a.suburb;
+    if (loc && !c.loc) editar2(n, 'loc', titulo(String(loc).replace(/^Partido de /i, '')));
+    if (UI.sel === n) { var i = $('dir'); if (i) i.value = cliente(n).dir; var li = document.querySelector('.ficha [data-k="loc"]'); if (li) li.value = cliente(n).loc || ''; }
+    aviso('Dirección: ' + cliente(n).dir + (a.house_number ? '' : ' (revisá la altura)'));
+  } catch (e) {}
+}
+function editar2(n, k, v) { var o = {}; o[k] = v; cambiarAv(n, { datos: o }); pintarLista(); }
+/* Número de cliente provisorio: P-0123 (sale del número de la base vieja: único y no cambia).
+   El código definitivo se arma cuando se creen las hojas de ruta. */
+function provisorio(num) { return 'P-' + String(num).padStart(4, '0'); }
+/* Usar otra vez la dirección del pin (por si se tocó "Poner a mano" sin querer) */
+function dirDelPinYa() {
+  var c = cliente(UI.sel);
+  if (c.lat == null) { aviso('Todavía no hay pin en el mapa', true); return; }
+  UI.dirMano = true; dirMano();
+  dirDelPin(UI.sel, c.lat, c.lng);
+}
+/* ── Grupo de sucursales ── */
+function telNorm(t) { var d = String(t || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-8) : ''; }
+function miembros(g, sin) { return g ? IDX.orden.filter(function (x) { return x !== sin && norm(cliente(x).grupo) === norm(g); }) : []; }
+/* Posibles sucursales: mismo teléfono o mismo nombre, en otra dirección */
+function posiblesSucursales(n) {
+  var c = cliente(n), t = telNorm(c.tel) || telNorm(c.tel2), nm = norm(c.local);
+  return IDX.orden.filter(function (x) {
+    if (x === n) return false;
+    var o = cliente(x);
+    if (c.grupo && norm(o.grupo) === norm(c.grupo)) return false;
+    if ((av(n).datos.no_suc || []).indexOf(x) !== -1) return false;         // ya dijiste que no son sucursales
+    if (norm(o.dir) === norm(c.dir) && norm(o.local) === nm) return false;   // eso es un repetido, no una sucursal
+    return (t && (telNorm(o.tel) === t || telNorm(o.tel2) === t)) || (nm.length > 3 && norm(o.local) === nm);
+  }).slice(0, 6);
+}
+function grupoHTML(n) {
+  var c = cliente(n), m = miembros(c.grupo, n), pos = posiblesSucursales(n);
+  function chip(x) { var o = cliente(x); return '<button class="btn chico" onclick="abrir(' + x + ')">' + esc(o.local) + (o.dir ? ' · ' + esc(o.dir) : '') + '</button>'; }
+  return auto('grupo', 'Grupo de sucursales (cadena). Vacío = no es sucursal de nadie', opciones('grupo')) +
+    (m.length ? '<div class="grupo-l"><span>Otras sucursales del grupo:</span> ' + m.map(chip).join(' ') + '</div>' : '') +
+    (pos.length ? '<div class="grupo-l"><span>Pueden ser sucursales (mismo teléfono o mismo nombre):</span>' + pos.map(function (x) {
+      return '<div class="suc-pos">' + chip(x) + ' <button class="btn chico prim" onclick="juntar(' + n + ',' + x + ')">Juntar en un grupo</button>' +
+        '<button class="btn chico" onclick="noSonSucursales(' + n + ',' + x + ')">No, son locales distintos</button></div>';
+    }).join('') + '</div>' : '') +
+    '<div class="grupo-l"><button class="btn chico" onclick="buscarSucursal(' + n + ')">+ Es sucursal de otro cliente…</button></div>';
+}
+function juntar(n, x) {
+  var a = cliente(n), b = cliente(x);
+  var g = a.grupo || b.grupo;
+  if (!g) {
+    g = prompt('Nombre del grupo (la cadena)', comun(a.local, b.local) || a.local);
+    if (!g || !g.trim()) return;
+  }
+  g = titulo(g.trim());
+  [n, x].forEach(function (k) { if (norm(cliente(k).grupo) !== norm(g)) editar2(k, 'grupo', g); });
+  aviso(a.local + ' y ' + b.local + ' quedan en el grupo ' + g);
+  pintarFicha();
+}
+function noSonSucursales(n, x) {
+  cambiarAv(n, { datos: { no_suc: (av(n).datos.no_suc || []).concat([x]) } });
+  cambiarAv(x, { datos: { no_suc: (av(x).datos.no_suc || []).concat([n]) } });
+  aviso('Quedan como clientes distintos: ' + cliente(n).num_str + ' y ' + cliente(x).num_str);
+  pintarFicha();
+}
+function comun(a, b) {
+  var ta = String(a || '').split(' '), tb = String(b || '').split(' '), r = [];
+  for (var i = 0; i < Math.min(ta.length, tb.length) && norm(ta[i]) === norm(tb[i]); i++) r.push(ta[i]);
+  return r.join(' ');
+}
+function buscarSucursal(n) {
+  var q = prompt('¿De qué cliente es sucursal? Escribí el código (R14-0003) o el nombre');
+  if (!q) return;
+  var b = norm(q), l = IDX.orden.filter(function (x) { return x !== n && (norm(cliente(x).num_str) === b || norm(cliente(x).cod_viejo) === b || norm(cliente(x).local).indexOf(b) !== -1); });
+  if (!l.length) return aviso('No encontré ese cliente', true);
+  var x = l[0];
+  if (l.length > 1) {
+    var lista = l.slice(0, 9).map(function (k, i) { var o = cliente(k); return (i + 1) + ') ' + o.local + ' · ' + (o.dir || '') + ' (' + (o.num_str || k) + ')'; }).join('\n');
+    var i = +prompt('Hay varios. Escribí el número:\n' + lista, '1');
+    if (!i || !l[i - 1]) return;
+    x = l[i - 1];
+  }
+  juntar(n, x);
+}
+/* Desplegables: los valores que ya existen en la base vieja */
+function opciones(k) {
+  var set = {};
+  IDX.orden.forEach(function (n) { var v = cliente(n)[k]; if (v != null && String(v).trim()) set[String(v).trim()] = 1; });
+  var l = Object.keys(set);
+  return k === 'hoja' ? l.sort(function (a, b) { return (+a || 9999) - (+b || 9999); }) : l.sort(function (a, b) { return a.localeCompare(b, 'es'); });
+}
+function elegir(k, sel) {
+  var v = sel.value;
+  if (v === '__otro') {
+    v = prompt({ rubro: 'Nuevo rubro', loc: 'Nueva localidad', hoja: 'Número de hoja', exhibidores: 'Cantidad de exhibidores' }[k] || 'Nuevo valor');
+    if (v == null || !v.trim()) { pintarFicha(); return; }
+  }
+  editar(k, v);
+  if (sel.value === '__otro') pintarFicha();
+}
+/* Nominatim (OpenStreetMap): una búsqueda por segundo como máximo */
+var _ultGeo = 0;
+async function geocodificar(c) {
+  var espera = 1100 - (Date.now() - _ultGeo); if (espera > 0) await new Promise(function (r) { setTimeout(r, espera); });
+  _ultGeo = Date.now();
+  var q = [c.dir, c.loc, 'Buenos Aires', 'Argentina'].filter(Boolean).join(', ');
+  var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=' + encodeURIComponent(q));
+  var d = await r.json();
+  return d && d[0] ? [+d[0].lat, +d[0].lon] : null;
+}
+async function buscarDir(n, solo) {
+  var c = cliente(n);
+  if (!c.dir) return aviso('No tiene dirección para buscar', true);
+  try {
+    var p = await geocodificar(c);
+    if (UI.sel !== n || !MAPA) { if (p) guardarPunto(n, p[0], p[1], 'auto'); return; }
+    if (!p) { cambiarAv(n, { datos: { sin_resultado: true } }); if (!solo) aviso('No se encontró esa dirección: tocá el mapa donde está', true); return; }
+    guardarPunto(n, p[0], p[1], 'auto'); ponerPin(n, p[0], p[1]); MAPA.setView(p, 17);
+  } catch (e) { if (!solo) aviso('No se pudo buscar (¿sin señal?)', true); }
+}
+function editar(k, v) {
+  var o = {}; o[k] = k === 'exhibidores' ? (+v || 0) : v.trim();
+  if (k === 'local') o[k] = nombreLocal(o[k]);
+  else if (k === 'rubro') o[k] = rubroCanon(o[k]);
+  else if (k === 'loc' || k === 'dir' || k === 'duenio' || k === 'grupo') o[k] = titulo(o[k]);
+  cambiarAv(UI.sel, { datos: o });
+  var inp = document.querySelector('.ficha [data-k="' + k + '"]') || (k === 'dir' ? $('dir') : null);
+  if (inp && typeof o[k] === 'string' && inp.value !== o[k]) inp.value = o[k];
+  if (k === 'rubro' || k === 'local') { var br = $('boton-rubro'); if (br) br.outerHTML = botonRubro(cliente(UI.sel)); }
+  if (k === 'local') { var h1 = document.querySelector('.ficha h1'); if (h1) h1.textContent = o[k] || '(sin nombre)'; }
+  if (k === 'dir' || k === 'loc') cambiarAv(UI.sel, { datos: { sin_resultado: false } });
+  pintarLista();
+}
+function marcar(n, estado) {
+  var l = visibles(), i = l.indexOf(n);
+  cambiarAv(n, { estado: estado });
+  var sig = UI.filtro === 'todos' ? IDX.orden[IDX.orden.indexOf(n) + 1] : (l.filter(function (x) { return x !== n; })[Math.max(0, i)] || null);
+  aviso({ aprobado: 'Aprobado', revisar: 'Queda para revisar', baja: 'Queda de baja (pasa como inactivo)' }[estado]);
+  UI.sel = sig != null ? sig : null; UI.dirMano = false;
+  pintar();
+  scrollTo(0, 0); var fc = $('ficha-col'); if (fc) fc.scrollTop = 0;
+}
+function agregarA(n, id) {
+  var d = av(n).datos; cambiarAv(n, { datos: { agregar: (d.agregar || []).filter(function (x) { return x !== id; }).concat([id]), quitar: (d.quitar || []).filter(function (x) { return x !== id; }) } });
+  /* si estaba en la lista de otro, se saca de ahí */
+  Object.keys(AV).forEach(function (k) { if (+k !== n && (AV[k].datos.agregar || []).indexOf(id) !== -1) cambiarAv(+k, { datos: { agregar: AV[k].datos.agregar.filter(function (x) { return x !== id; }) } }); });
+}
+function vincular(id, n) { agregarA(n, id); indexar(); pintar(); }
+function vincularTodos(n) { posibles(n).forEach(function (r) { agregarA(n, r.id); }); indexar(); pintar(); }
+function desvincular(id, n) {
+  var d = av(n).datos; cambiarAv(n, { datos: { quitar: (d.quitar || []).concat([id]), agregar: (d.agregar || []).filter(function (x) { return x !== id; }) } });
+  indexar(); pintar(); aviso('Remito separado: queda en "Remitos sin cliente"');
+}
+
+/* Remitos sin cliente */
+function pintarSueltos() {
+  var l = D.remitos.filter(function (r) { return duenoRemito(r) == null; })
+    .sort(function (a, b) { return (iso(b.fecha) || '').localeCompare(iso(a.fecha) || ''); });
+  $('app').innerHTML = '<div class="caja" style="max-width:760px"><div class="tarjeta"><h2>Remitos sin cliente · ' + l.length + '</h2>' +
+    '<p>No están vinculados a ningún cliente. Se pasan igual (no se pierde ninguno). Si sabés de quién es, buscá el cliente y vinculalo.</p>' +
+    (l.length ? l.slice(0, 400).map(function (r) {
+      var sug = IDX.orden.map(function (n) { return [n, parecido(r.cliente_nombre, cliente(n).local)]; }).filter(function (x) { return x[1] >= .6; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 2);
+      return '<div class="remito"><span class="f">' + fechaCorta(r.fecha || r.created_at) + '</span><span class="d">' + esc(r.cliente_nombre || '(sin nombre)') +
+        '<small>' + esc([r.cliente_dir, r.cliente_loc].filter(Boolean).join(', ')) + '</small></span><span class="t">' + plata(r.total) + '</span>' +
+        '<span>' + sug.map(function (s) { return '<button class="btn chico" title="Vincular" onclick="vincularSuelto(' + r.id + ',' + s[0] + ')">' + esc(cliente(s[0]).num_str || cliente(s[0]).local) + '</button>'; }).join(' ') +
+        ' <button class="btn chico" onclick="elegirCliente(' + r.id + ')">Otro…</button></span></div>';
+    }).join('') : '<div class="vacio">No queda ninguno.</div>') + '</div></div>';
+}
+function vincularSuelto(id, n) { agregarA(n, id); indexar(); pintar(); aviso('Vinculado a ' + cliente(n).local); }
+function elegirCliente(id) {
+  var q = prompt('Escribí el código (R14-0003) o el nombre del cliente');
+  if (!q) return;
+  var b = norm(q), n = IDX.orden.find(function (x) { var c = cliente(x); return norm(c.num_str) === b || norm(c.cod_viejo) === b; }) ||
+    IDX.orden.find(function (x) { return norm(cliente(x).local).indexOf(b) !== -1; });
+  if (n == null) return aviso('No encontré ese cliente', true);
+  if (confirm('¿Vincular este remito a ' + cliente(n).local + ' (' + (cliente(n).num_str || n) + ')?')) vincularSuelto(id, n);
+}
+
+/* ── Subir todo ─────────────────────────────────────────── */
+function cfg(k) { var f = D.config.find(function (x) { return x.key === k; }); return f ? f.value : null; }
+function armarSubida() {
+  var ahora = new Date().toISOString();
+  var clientes = D.clientes.map(function (o) {
+    var c = cliente(o.num), a = av(o.num), r = rutaDe(o);
+    var ruta = { horarios: c.horarios.length ? c.horarios : ['9:00-13:00'], notas: c.ruta_notas || '' };
+    return {
+      num: o.num, num_str: c.num_str, local: (c.local || '').trim() || '(sin nombre)', dir: c.dir || null, loc: c.loc || null,
+      tel: c.tel || null, tel2: c.tel2 || null, rubro: c.rubro || null, duenio: c.duenio || null, ruta: ruta,
+      exhibidores: c.exhibidores != null ? +c.exhibidores || 0 : 1, activo: a.estado === 'baja' ? false : o.activo !== false,
+      grupo: c.grupo || null, avisar_antes: +o.avisar_antes || 0, aviso_aumento: !!o.aviso_aumento, aviso_aumento_fecha: iso(o.aviso_aumento_fecha),
+      fecha: iso(o.fecha) || (o.created_at ? o.created_at.slice(0, 10) : null), lat: c.lat != null ? c.lat : null, lng: c.lng != null ? c.lng : null,
+      revisado_at: a.estado === 'aprobado' || a.estado === 'baja' ? (a.actualizado || ahora) : null, created_at: o.created_at || ahora
+    };
+  });
+  var remitos = D.remitos.map(function (r) {
+    var dn = duenoRemito(r);
+    return {
+      id: r.id, uid: 'vieja-' + r.id, fecha: iso(r.fecha) || (r.created_at || ahora).slice(0, 10), cliente_num: dn,
+      cliente_nombre: r.cliente_nombre, cliente_dir: r.cliente_dir, cliente_loc: r.cliente_loc, cliente_tel: r.cliente_tel,
+      productos: json(r.productos) || [], total: +r.total || 0, unidades: +r.unidades || 0, pago: r.pago, alias: r.alias,
+      pago2_tipo: r.pago2_tipo, pago2_monto: r.pago2_monto, pago2_alias: r.pago2_alias, pagos_detalle: json(r.pagos_detalle),
+      cobrado_deuda: +r.cobrado_deuda || 0, saldado: !!r.saldado, saldado_fecha: iso(r.saldado_fecha), notas: r.notas, motivo: r.motivo,
+      sin_cliente: dn == null, anterior: true, created_at: r.created_at || ahora
+    };
+  });
+  var pagos = D.pagos.map(function (p) { return { id: p.id, remito_id: p.remito_id, cliente_nombre: p.cliente_nombre, monto: +p.monto || 0, medio: p.medio, alias: p.alias, fecha: iso(p.fecha), anterior: true, created_at: p.created_at || ahora }; });
+  var compras = D.compras.map(function (x) { return { id: x.id, fecha: iso(x.fecha), tipo: x.tipo, items: json(x.items), total_unidades: +x.total_unidades || 0, total_costo: +x.total_costo || 0, notas: x.notas, created_at: x.created_at || ahora }; });
+  var gastos = D.gastos.map(function (g) {
+    return { id: g.id, descripcion: g.descripcion, categoria: g.categoria, monto: +g.monto || 0, fecha: iso(g.fecha), notas: g.notas, pagos_detalle: json(g.pagos_detalle),
+      pagado_por: g.pagado_por, reparto: json(g.reparto), parte_empresa: g.parte_empresa, parte_personal: g.parte_personal, pagado: g.pagado !== false,
+      pagado_fecha: iso(g.pagado_fecha), reintegrado: !!g.reintegrado, reintegrado_fecha: iso(g.reintegrado_fecha), compra_id: g.compra_id, created_at: g.created_at || ahora };
+  });
+  var tareas = D.tareas.filter(function (t) { return !t.hecha; }).map(function (t) { return { id: t.id, texto: t.texto, tipo: t.tipo || 'otro', cliente_nombre: t.cliente_nombre, loc: t.loc, hecha: false, created_at: t.created_at || ahora }; });
+  var config = D.config.filter(function (x) { return x.key !== 'fecha_inicio' && x.key.indexOf('aumento_') !== 0; });
+  var aumento = cfg('aumento_producto') && cfg('aumento_precio_nuevo') ? {
+    producto: cfg('aumento_producto'), viejo: +cfg('aumento_precio_viejo') || 0, nuevo: +cfg('aumento_precio_nuevo') || 0,
+    sugerido: +cfg('aumento_precio_sugerido') || null, activo: cfg('aumento_activo') !== 'false',
+    fecha: D.clientes.map(function (c) { return iso(c.aviso_aumento_fecha); }).filter(Boolean).sort()[0] || new Date().toISOString().slice(0, 10)
+  } : null;
+  return { clientes: clientes, remitos: remitos, pagos: pagos, compras: compras, gastos: gastos, tareas: tareas, config: config, aumento: aumento };
+}
+function pintarSubir() {
+  var s = armarSubida(), cuenta = { pendiente: 0, aprobado: 0, revisar: 0, baja: 0 };
+  IDX.orden.forEach(function (n) { cuenta[av(n).estado]++; });
+  var sinPunto = s.clientes.filter(function (c) { return c.lat == null; }).length;
+  var deudaT = D.remitos.reduce(function (t, r) { return t + deuda(r); }, 0);
+  $('app').innerHTML = '<div class="caja" style="max-width:560px">' +
+    '<div class="tarjeta"><h2>Qué se va a subir</h2><p>Se lee la base vieja en el momento de subir, así entran también los remitos de hoy. Subir de nuevo no duplica: actualiza.</p>' +
+    paso('Clientes', s.clientes.length + ' (' + cuenta.aprobado + ' aprobados, ' + cuenta.baja + ' de baja, ' + (cuenta.pendiente + cuenta.revisar) + ' sin revisar)') +
+    paso('Sin punto en el mapa', sinPunto) +
+    paso('Remitos (marcados como anteriores)', s.remitos.length + ' · ' + s.remitos.filter(function (r) { return r.sin_cliente; }).length + ' sin cliente') +
+    paso('Deuda que pasa', plata(deudaT)) +
+    paso('Cobros', s.pagos.length) + paso('Pedidos al proveedor', s.compras.length) + paso('Gastos', s.gastos.length) +
+    paso('Pendientes sin hacer', s.tareas.length) + paso('Configuración', s.config.length + ' datos' + (s.aumento ? ' + aumento vigente' : '')) +
+    '</div>' +
+    '<div class="tarjeta"><h2>Ubicar todos en el mapa</h2><p>Busca por la dirección a todos los que no tienen punto, de a uno por segundo. Después revisás cada uno.</p>' +
+      '<button class="btn" id="btn-geo" onclick="ubicarTodos()">Ubicar ' + sinPunto + ' clientes</button></div>' +
+    '<div class="tarjeta"><h2>Subir a la base nueva</h2><p>Los que no revisaste pasan igual, marcados "sin revisar", para revisarlos después en la app.</p>' +
+      '<button class="btn prim" id="btn-subir" onclick="subirTodo()">Subir todo</button><div id="log" style="margin-top:10px"></div></div>' +
+    '<div style="text-align:center;margin:10px"><button class="btn chico" onclick="salir()">Cerrar sesión</button></div></div>';
+}
+function paso(a, b) { return '<div class="paso"><span>' + a + '</span><b>' + b + '</b></div>'; }
+var _geoCorre = false;
+async function ubicarTodos() {
+  if (_geoCorre) { _geoCorre = false; return; }
+  _geoCorre = true;
+  var faltan = IDX.orden.filter(function (n) { var c = cliente(n); return c.lat == null && c.dir && !av(n).datos.sin_resultado; }), hechos = 0;
+  for (var i = 0; i < faltan.length && _geoCorre; i++) {
+    var b = $('btn-geo'); if (b) b.textContent = 'Ubicando ' + (i + 1) + ' de ' + faltan.length + '… (tocá para frenar)';
+    try { var p = await geocodificar(cliente(faltan[i])); if (p) { guardarPunto(faltan[i], p[0], p[1], 'auto'); hechos++; } else cambiarAv(faltan[i], { datos: { sin_resultado: true } }); } catch (e) {}
+  }
+  _geoCorre = false;
+  aviso(hechos + ' ubicados por la dirección');
+  if (UI.pest === 'subir') pintarSubir();
+}
+async function subirTodo() {
+  if (Object.keys(PEND).length) await sincronizar();
+  if (!confirm('¿Subir todo a la base nueva? La base vieja no se toca.')) return;
+  var log = $('log'), btn = $('btn-subir'); btn.disabled = true;
+  function linea(t) { log.innerHTML += '<div class="paso"><span>' + t + '</span></div>'; }
+  try {
+    linea('Releyendo la base vieja…');
+    var t = ['clientes', 'remitos', 'pagos', 'config', 'compras', 'gastos', 'tareas'];
+    var res = await Promise.all(t.map(function (x) { return leerVieja(x); }));
+    t.forEach(function (x, i) { D[x] = res[i]; }); indexar();
+    var s = armarSubida();
+    async function lotes(tabla, filas, pk) {
+      for (var i = 0; i < filas.length; i += 400) {
+        await nueva(tabla + '?on_conflict=' + pk, { method: 'POST', body: filas.slice(i, i + 400), prefer: 'resolution=merge-duplicates,return=minimal' });
+      }
+      linea('✓ ' + tabla + ': ' + filas.length);
+    }
+    await lotes('config', s.config, 'key');
+    if (s.aumento) {
+      var ya = await nueva('aumentos?select=id&limit=1');
+      if (!ya.length) { await nueva('aumentos', { method: 'POST', body: s.aumento, prefer: 'return=minimal' }); linea('✓ aumento vigente'); }
+    }
+    await lotes('clientes', s.clientes, 'num');
+    await lotes('remitos', s.remitos, 'id');
+    await lotes('pagos', s.pagos, 'id');
+    await lotes('compras', s.compras, 'id');
+    await lotes('gastos', s.gastos, 'id');
+    await lotes('tareas', s.tareas, 'id');
+    linea('<b>Listo. Avisale a Claude para borrar la tabla provisoria.</b>');
+    aviso('Todo subido');
+  } catch (e) { linea('✗ ' + esc(e.message)); aviso('Se cortó la subida: podés volver a tocar "Subir todo"', true); }
+  btn.disabled = false;
+}
+
+/* ── arranque ───────────────────────────────────────────── */
+$('pestanas').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  UI.pest = b.dataset.p; pintar();
+});
+window.addEventListener('resize', function () { var m = innerWidth <= 860; if (m !== UI.movil) { UI.movil = m; if (UI.pest === 'clientes') pintar(); } });
+UI.movil = innerWidth <= 860;
+pintarSync();
+arrancar();

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#a93a75">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pasar clientes">
+<title>Pasar clientes · Intencional</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="estilo.css?v=5">
+</head>
+<body>
+<header class="barra">
+  <div class="marca">Pasar clientes</div>
+  <nav class="pestanas" id="pestanas" hidden>
+    <button data-p="clientes" class="activa">Clientes</button>
+    <button data-p="sueltos">Remitos sin cliente</button>
+    <button data-p="subir">Subir</button>
+  </nav>
+  <div class="sync" id="sync"></div>
+</header>
+<main id="app"><div class="cargando">Cargando…</div></main>
+<div class="aviso" id="aviso" hidden></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js?v=5"></script>
+</body>
+</html>
