@@ -395,7 +395,7 @@ function pintarFicha() {
       '<label class="campo" style="margin-top:8px"><span>Coordenadas (se guardan en la ficha). Podés pegar las de Google Maps o un link de Google Maps.</span>' +
         '<input id="coords" inputmode="decimal" value="' + (c.lat != null ? c.lat + ', ' + c.lng : '') + '" placeholder="-34.8123, -58.2765" onchange="pegarCoords(' + n + ',this.value)"></label>' +
       '<div class="mapa-pie"><button class="btn chico" onclick="buscarDir(' + n + ')">Buscar por la dirección</button>' +
-        '<a class="btn chico" target="_blank" rel="noopener" href="' + urlGoogle(c) + '">Abrir en Google Maps</a>' +
+        '<button class="btn chico" onclick="abrirMaps(consultaMaps(cliente(' + n + ')))">Abrir en Google Maps</button>' +
         '<button class="btn chico" onclick="verCalle(' + n + ')"' + (c.lat != null ? '' : ' disabled') + '>Ver la fachada (Street View)</button></div></div>' +
     '<div class="tarjeta"><h2>Remitos</h2>' +
       '<div class="resumen"><span><b>' + rem.length + '</b> remitos</span><span>Debe <b style="color:' + (deudaT ? 'var(--warn)' : 'inherit') + '">' + plata(deudaT) + '</b></span>' +
@@ -477,9 +477,8 @@ function textoPunto(c) {
   return c.lat == null ? 'Sin punto: tocá el mapa donde está el local, buscalo por la dirección o pegá las coordenadas.'
     : (c.punto === 'manual' ? 'Punto puesto a mano' : 'Punto buscado por la dirección') + (c.punto_tipo && TIPO_TXT[c.punto_tipo] ? ' · ' + TIPO_TXT[c.punto_tipo] : '') + '. Si está mal, arrastralo.';
 }
-function urlGoogle(c) {
-  if (c.lat != null) return 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng;
-  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([c.dir, c.loc, c.partido, 'Buenos Aires'].filter(Boolean).join(', '));
+function consultaMaps(c) {
+  return c.lat != null ? c.lat + ',' + c.lng : [c.dir, c.loc, c.partido !== c.loc ? c.partido : '', 'Buenos Aires'].filter(Boolean).join(', ');
 }
 /* Acepta "-34.81, -58.27", links de Google Maps (@lat,lng · q=lat,lng · !3dlat!4dlng) */
 function leerCoords(t) {
@@ -507,109 +506,21 @@ function verCalle(n) {
   fondo.addEventListener('click', function (e) { if (e.target === fondo) cerrar(); });
   $('sv-cerrar').onclick = cerrar;
 }
-/* Google Maps dentro de la página (provisorio, sin clave de Google).
-   Google no deja leer nada de su ventana, así que las sugerencias y las coordenadas salen de
-   OpenStreetMap y Google muestra el pin justo en esas coordenadas: lo que ves es lo que se guarda. */
-var GM = { n: null, t: null, l: [], i: -1, q: '', elegido: null };
+/* Google Maps siempre en la MISMA pestaña (se llama "gmaps"): cada vez que tocás un botón de Maps
+   se reusa esa pestaña en vez de abrir otra. */
+function abrirMaps(q) {
+  var w = window.open(pareceLink(q) ? q : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q), 'gmaps');
+  if (w) w.focus();
+}
+/* Busca en Maps lo escrito arriba del mapa (o la dirección de la ficha) y lo deja copiado */
 function buscarEnGoogle(n) {
-  if ($('g-fondo')) cerrarGoogle();
   var c = cliente(n), q = ($('busca-mapa') && $('busca-mapa').value.trim()) || [c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', ');
-  GM = { n: n, t: null, l: [], i: -1, q: '', elegido: null };
-  var fondo = document.createElement('div'); fondo.className = 'sv-fondo'; fondo.id = 'g-fondo';
-  fondo.innerHTML = '<div class="sv-caja g-caja"><div class="sv-cab g-cab"><b>' + esc(c.local) + '</b>' +
-    '<div class="g-busca"><input id="g-q" type="search" autocomplete="off" value="' + esc(q) + '" placeholder="Escribí la dirección" oninput="gSugerir(this.value)" onkeydown="gTecla(event)" onblur="setTimeout(gCerrarSugs,200)">' +
-    '<div class="sugs" id="g-sugs" hidden></div></div>' +
-    '<button class="btn chico" onclick="cerrarGoogle()">Cerrar</button></div>' +
-    '<iframe id="g-frame" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>' +
-    '<div class="g-pie"><span id="g-texto">Elegí una sugerencia o apretá Enter.</span><span class="g-bots">' +
-    '<button class="btn" id="g-ver" onclick="gVerGoogle()">Ver qué encuentra Google</button>' +
-    '<button class="btn" id="g-calle" onclick="gVerCalle()" disabled>Ver la fachada</button>' +
-    '<button class="btn ok" id="g-usar" onclick="gUsar()" disabled>Usar este pin y esta dirección</button></span></div></div>';
-  document.body.appendChild(fondo);
-  fondo.addEventListener('click', function (e) { if (e.target === fondo) cerrarGoogle(); });
-  if (c.lat != null) gMostrar({ pos: [c.lat, c.lng], dir: c.dir, loc: c.loc, partido: c.partido, actual: true });
-  else if (q) gBuscarTexto(q);
-  $('g-q').focus();
+  if (!q) { aviso('Escribí una dirección arriba del mapa', true); return; }
+  if (!pareceLink(q) && !/argentina|buenos aires|caba/i.test(q)) q += ', Buenos Aires';
+  abrirMaps(q);
+  if (navigator.clipboard) navigator.clipboard.writeText(q).catch(function () {});
+  aviso('Copié la dirección. Cuando lo encuentres en Maps, copiá el link y pegalo en Coordenadas.');
 }
-function gSugerir(q) {
-  clearTimeout(GM.t); GM.q = q;
-  if (pareceLink(q)) { gCerrarSugs(); GM.t = setTimeout(function () { gBuscarTexto(q); }, 300); return; }
-  if (q.trim().length < 3) { gCerrarSugs(); return; }
-  GM.t = setTimeout(async function () {
-    try { var l = await sugerencias(q); if (GM.q !== q) return; GM.l = l; GM.i = -1; gPintarSugs(); } catch (e) {}
-  }, 250);
-}
-function gPintarSugs() {
-  var b = $('g-sugs'); if (!b) return;
-  b.hidden = !GM.l.length;
-  b.innerHTML = GM.l.map(function (s, i) { return '<button type="button" class="' + (i === GM.i ? 'on' : '') + '" onmousedown="event.preventDefault();gElegir(' + i + ')">' + esc(s.label) + '</button>'; }).join('');
-}
-function gCerrarSugs() { var b = $('g-sugs'); if (b) b.hidden = true; }
-function gTecla(e) {
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!GM.l.length) return; e.preventDefault(); GM.i = (GM.i + (e.key === 'ArrowDown' ? 1 : -1) + GM.l.length) % GM.l.length; gPintarSugs(); }
-  else if (e.key === 'Escape') gCerrarSugs();
-  else if (e.key === 'Enter') { e.preventDefault(); clearTimeout(GM.t); gCerrarSugs(); if (GM.i >= 0 && GM.l[GM.i]) gElegir(GM.i); else gBuscarTexto(e.target.value); }
-}
-async function gElegir(i) {
-  var s = GM.l[i]; if (!s) return;
-  gCerrarSugs(); $('g-q').value = s.label.replace(/ \(lugar\)$/, ''); $('g-texto').textContent = 'Buscando…';
-  var r = await resolverSug(s, cliente(GM.n));
-  if (r.error) { $('g-texto').textContent = r.error; return; }
-  gMostrar(r);
-}
-async function gBuscarTexto(q) {
-  if (!q.trim()) return;
-  $('g-texto').textContent = 'Buscando…';
-  var r = null; try { r = await entender(q, cliente(GM.n)); } catch (e) {}
-  if (!r || r.error) { $('g-texto').textContent = r ? r.error : 'No se pudo buscar (¿sin señal?)'; return; }
-  gMostrar(r);
-}
-/* Alternar: lo que encuentra el buscador de Google con el texto escrito (sin sugerencias, pero es Google)
-   y nuestro pin. Sirve para comparar: si coinciden, se usa el nuestro. */
-/* Street View en el lugar de nuestro pin, dentro de la misma ventana */
-function gVerCalle() {
-  var l = GM.elegido, b = $('g-calle'); if (!l) return;
-  if (GM.verCalle) { gMostrar(l); return; }
-  GM.verCalle = true; GM.verGoogle = false; $('g-ver').textContent = 'Ver qué encuentra Google'; b.textContent = 'Volver al mapa';
-  $('g-frame').src = 'https://maps.google.com/maps?layer=c&cbll=' + l.pos[0] + ',' + l.pos[1] + '&cbp=11,0,0,0,0&output=svembed';
-  $('g-texto').innerHTML = 'Fachada en el lugar del pin. Si es el local, tocá Usar.';
-}
-function gVerGoogle() {
-  var b = $('g-ver'); GM.verCalle = false; $('g-calle').textContent = 'Ver la fachada';
-  if (GM.verGoogle) { GM.verGoogle = false; b.textContent = 'Ver qué encuentra Google'; if (GM.elegido) gMostrar(GM.elegido); return; }
-  var q = $('g-q').value.replace(/\s*\(altura \d+\)$/, '').trim(); if (!q) return;
-  if (!/argentina|buenos aires|caba/i.test(q)) q += ', Buenos Aires, Argentina';
-  GM.verGoogle = true; b.textContent = 'Volver a nuestro pin';
-  $('g-frame').src = 'https://maps.google.com/maps?q=' + encodeURIComponent(q) + '&z=17&hl=es&output=embed';
-  $('g-texto').innerHTML = 'Esto encuentra <b>Google</b>. ' + (GM.elegido && !GM.elegido.actual ? 'Si es el mismo lugar que nuestro pin, tocá Usar.' : 'Elegí una sugerencia arriba para tener nuestro pin.');
-}
-/* Google muestra el pin en estas coordenadas exactas */
-function gMostrar(l) {
-  GM.elegido = l; GM.verGoogle = false; GM.verCalle = false; var vb = $('g-ver'); if (vb) vb.textContent = 'Ver qué encuentra Google';
-  var cb = $('g-calle'); if (cb) { cb.textContent = 'Ver la fachada'; cb.disabled = false; }
-  $('g-frame').src = 'https://maps.google.com/maps?q=' + l.pos[0] + ',' + l.pos[1] + '&z=18&hl=es&output=embed';
-  var sl = l.loc ? separarLoc(l.loc) : { loc: '', partido: '' }, par = l.partido ? partidoCanon(l.partido) : sl.partido;
-  l.loc2 = sl.loc; l.par2 = par;
-  if (!l.dir && l.texto) { var pt = partirDir(l.texto); if (pt.altura) l.dir = titulo(pt.calle) + ' ' + pt.altura; }
-  $('g-texto').innerHTML = (l.actual ? 'Así está guardado ahora: ' : 'Se va a guardar: ') + '<b>' + esc([l.dir || 'la dirección del punto', sl.loc, par !== sl.loc ? par : ''].filter(Boolean).join(', ')) + '</b>' +
-    (l.tipo && TIPO_TXT[l.tipo] ? ' <small>(' + esc(TIPO_TXT[l.tipo]) + ')</small>' : '');
-  $('g-usar').disabled = !!l.actual;
-}
-function gUsar() {
-  var l = GM.elegido, n = GM.n; if (!l || UI.sel !== n) return;
-  guardarPunto(n, l.pos[0], l.pos[1], 'manual', true);
-  if (l.tipo) cambiarAv(n, { datos: { punto_tipo: l.tipo } });
-  if (!l.dir) { if (MAPA) { ponerPin(n, l.pos[0], l.pos[1]); MAPA.setView(l.pos, 18); } cerrarGoogle(); dirDelPin(n, l.pos[0], l.pos[1]); return; }
-  if (l.dir) editar2(n, 'dir', l.dir);
-  if (l.loc2) editar2(n, 'loc', l.loc2);
-  if (l.par2) editar2(n, 'partido', l.par2);
-  var i = $('dir'); if (i) i.value = cliente(n).dir || '';
-  ['loc', 'partido'].forEach(function (k) { var e = document.querySelector('.ficha [data-k="' + k + '"]'); if (e) e.value = cliente(n)[k] || ''; });
-  if (MAPA) { ponerPin(n, l.pos[0], l.pos[1]); MAPA.setView(l.pos, 18); }
-  cerrarGoogle();
-  aviso('Listo: ' + (cliente(n).dir || 'punto guardado'));
-}
-function cerrarGoogle() { var f = $('g-fondo'); if (f) f.remove(); }
 /* ── Mayúsculas prolijas ── */
 var CHICAS = ['de', 'del', 'y', 'e'];
 function titulo(s) {
@@ -1084,7 +995,6 @@ function aplicarResultado(n, r) {
   cambiarAv(n, { datos: { sin_resultado: false } });
   var i = $('dir'); if (i) i.value = cliente(n).dir || '';
   ['loc', 'partido'].forEach(function (k) { var e = document.querySelector('.ficha [data-k="' + k + '"]'); if (e) e.value = cliente(n)[k] || ''; });
-  var u = document.querySelector('.t-mapa a.btn'); if (u) u.href = urlGoogle(cliente(n));
   var pt = $('pie-txt'); if (pt) pt.textContent = textoPunto(cliente(n));
   aviso(cliente(n).dir + ' · ' + TIPO_TXT[r.tipo], r.tipo === 'calle' || r.tipo === 'zona');
 }

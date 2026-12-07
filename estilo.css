@@ -209,19 +209,6 @@ input, select, textarea { font: inherit; font-size: 16px; }
 .pop-fachada .leaflet-popup-content { margin: 4px; line-height: 1; }
 .pop-fachada .btn { white-space: nowrap; }
 
-/* Google Maps dentro de la página */
-.g-caja { width: min(1100px, 100%); height: min(820px, 92vh); }
-.g-cab { gap: 8px; }
-.g-cab b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 25%; }
-.g-busca { flex: 1; min-width: 0; position: relative; }
-.g-busca input { width: 100%; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 9px; font-size: 15px; }
-.g-busca .sugs { z-index: 3100; }
-.g-caja iframe { flex: 1; border: 0; width: 100%; min-height: 0; }
-.g-pie { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--borde); font-size: 14px; flex-wrap: wrap; }
-@media (max-width: 860px) { .g-cab b { display: none; } .g-pie .btn { width: 100%; } }
-.g-bots { display: flex; gap: 8px; flex-wrap: wrap; }
-@media (max-width: 860px) { .g-bots { width: 100%; } .g-bots .btn { flex: 1; } }
-
 /* ── Modo oscuro (botón ☾ de la barra; arranca como el teléfono/PC) ── */
 body.oscuro {
   --rosa: #d0629d; --rosa-suave: #3b2232; --fondo: #141114; --tarjeta: #1f1a1e; --texto: #f1eaee;
@@ -258,7 +245,7 @@ body.oscuro .leaflet-container { background: #1a1a1a; }
   .fila { flex-direction: column; gap: 0; }
   .campo { margin-bottom: 14px; }
   .campo span { font-size: 13px; }
-  .campo input, .campo select, .campo textarea, .busca-mapa input, .g-busca input { padding: 12px; font-size: 16px; }
+  .campo input, .campo select, .campo textarea, .busca-mapa input { padding: 12px; font-size: 16px; }
   .con-boton { flex-wrap: wrap; }
   .con-boton input { flex: 1 1 100%; }
   .con-boton .btn { flex: 1; padding: 9px 8px; }
