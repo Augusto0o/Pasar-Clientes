@@ -429,7 +429,7 @@ function pintarMapa(n) {
   if (typeof L === 'undefined') { $('mapa').innerHTML = '<div class="vacio">El mapa necesita internet.</div>'; return; }
   var c = cliente(n), hay = c.lat != null;
   MAPA = L.map('mapa', { zoomControl: true }).setView(hay ? [c.lat, c.lng] : CENTRO, hay ? 17 : 12);
-  var calles = L.tileLayer('https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 21, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '© Google Maps' });
+  var calles = L.tileLayer('https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 21, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '© Google Maps', className: 'capa-calles' });
   var sat = L.tileLayer('https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 21, subdomains: ['mt0', 'mt1', 'mt2', 'mt3'], attribution: '© Google Maps' });
   (leerLS('pc_capa', 'calles') === 'sat' ? sat : calles).addTo(MAPA);
   L.control.layers({ 'Calles': calles, 'Satélite': sat }, null, { position: 'topright' }).addTo(MAPA);
@@ -1238,6 +1238,17 @@ async function subirTodo() {
   btn.disabled = false;
 }
 
+/* Modo oscuro: el botón de la barra alterna y queda guardado en este dispositivo */
+function pintarTema() {
+  var o = document.body.classList.contains('oscuro'), b = $('tema');
+  if (b) b.textContent = o ? '☀' : '☾';
+  var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = o ? '#5e1f42' : '#a93a75';
+}
+function cambiarTema() {
+  var o = document.body.classList.toggle('oscuro');
+  try { localStorage.setItem('pc_tema', o ? 'oscuro' : 'claro'); } catch (e) {}
+  pintarTema();
+}
 /* ── arranque ───────────────────────────────────────────── */
 $('pestanas').addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b) return;
@@ -1245,5 +1256,6 @@ $('pestanas').addEventListener('click', function (e) {
 });
 window.addEventListener('resize', function () { var m = innerWidth <= 860; if (m !== UI.movil) { UI.movil = m; if (UI.pest === 'clientes') pintar(); } });
 UI.movil = innerWidth <= 860;
+pintarTema();
 pintarSync();
 arrancar();

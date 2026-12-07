@@ -9,9 +9,14 @@
 <meta name="apple-mobile-web-app-title" content="Pasar clientes">
 <title>Pasar clientes · Intencional</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="estilo.css?v=17">
+<link rel="stylesheet" href="estilo.css?v=18">
 </head>
 <body>
+<script>
+/* Tema antes de dibujar, para que no parpadee: lo elegido con el botón, o el del teléfono/PC */
+(function () { var t = null; try { t = localStorage.getItem('pc_tema'); } catch (e) {}
+  if (t ? t === 'oscuro' : matchMedia('(prefers-color-scheme: dark)').matches) document.body.classList.add('oscuro'); })();
+</script>
 <header class="barra">
   <div class="marca">Pasar clientes</div>
   <nav class="pestanas" id="pestanas" hidden>
@@ -20,13 +25,14 @@
     <button data-p="subir">Subir</button>
   </nav>
   <div class="sync" id="sync"></div>
+  <button class="tema" id="tema" onclick="cambiarTema()" title="Modo oscuro / claro" aria-label="Modo oscuro o claro"></button>
 </header>
 <main id="app"><div class="cargando">Cargando…</div></main>
 <div class="aviso" id="aviso" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="localidades.js?v=17"></script>
-<script src="logo.js?v=17"></script>
-<script src="remito.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="localidades.js?v=18"></script>
+<script src="logo.js?v=18"></script>
+<script src="remito.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
