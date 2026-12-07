@@ -111,7 +111,7 @@ function av(num) {
 function cambiarAv(num, cambio) {
   var a = av(num);
   AV[num] = { estado: cambio.estado || a.estado, datos: Object.assign({}, a.datos, cambio.datos || {}), actualizado: new Date().toISOString() };
-  PEND[num] = 1;
+  PEND[num] = 1; IDX.suc = null;
   guardarLS('pc_avance', AV); guardarLS('pc_pend', PEND);
   programarSync();
 }
@@ -137,7 +137,7 @@ async function sincronizar() {
     remotas.forEach(function (f) {
       if (f.num < 0) return;
       var loc = AV[f.num];
-      if (!loc || (f.actualizado > (loc.actualizado || '') && !PEND[f.num])) { AV[f.num] = { estado: f.estado, datos: f.datos || {}, actualizado: f.actualizado }; cambio = true; if (f.num === UI.sel) cambioSel = true; }
+      if (!loc || (f.actualizado > (loc.actualizado || '') && !PEND[f.num])) { AV[f.num] = { estado: f.estado, datos: f.datos || {}, actualizado: f.actualizado }; cambio = true; IDX.suc = null; if (f.num === UI.sel) cambioSel = true; }
     });
     if (cambio) {
       guardarLS('pc_avance', AV); indexar();
@@ -160,14 +160,15 @@ function rutaDe(c) { return json(c.ruta) || {}; }
 function cliente(num) {
   var c = IDX.porNum[num]; if (!c) return null;
   var d = av(num).datos || {}, r = rutaDe(c), sl = separarLoc(d.loc != null ? d.loc : c.loc), pt = puntoValido(d);
+  var avisar = d.avisar_antes != null ? +d.avisar_antes : (+c.avisar_antes || 0);
   return {
     num: c.num, num_str: provisorio(c.num), cod_viejo: c.num_str || '', fecha: c.fecha, created_at: c.created_at,
     local: nombreLocal(d.local != null ? d.local : c.local), duenio: titulo(d.duenio != null ? d.duenio : c.duenio),
     rubro: d.rubro != null ? rubroCanon(d.rubro) : (rubroCanon(c.rubro) || rubroDelNombre(d.local != null ? d.local : c.local)), dir: titulo(d.dir != null ? d.dir : c.dir), loc: sl.loc, partido: d.partido != null ? partidoCanon(d.partido) : sl.partido,
     tel: d.tel != null ? d.tel : c.tel, tel2: d.tel2 != null ? d.tel2 : c.tel2,
-    horarios: Array.isArray(d.horarios) ? d.horarios : (Array.isArray(r.horarios) ? r.horarios : []), ruta_notas: d.ruta_notas != null ? d.ruta_notas : (r.notas || ''),
-    exhibidores: d.exhibidores != null ? d.exhibidores : c.exhibidores, activo: c.activo !== false,
-    avisar_antes: d.avisar_antes != null ? +d.avisar_antes : (+c.avisar_antes || 0), cierra: Array.isArray(d.cierra) ? d.cierra : (Array.isArray(r.cierra) ? r.cierra : []), aviso_aumento: c.aviso_aumento, aviso_aumento_fecha: c.aviso_aumento_fecha,
+    horarios: Array.isArray(d.horarios) ? d.horarios : (Array.isArray(r.horarios) ? r.horarios : []), ruta_notas: sinNotaAvisar(d.ruta_notas != null ? d.ruta_notas : (r.notas || ''), avisar),
+    exhibidores: d.exhibidores != null ? d.exhibidores : c.exhibidores, activo: c.activo !== false, probador: !!d.probador,
+    avisar_antes: avisar, cierra: Array.isArray(d.cierra) ? d.cierra : (Array.isArray(r.cierra) ? r.cierra : []), aviso_aumento: c.aviso_aumento, aviso_aumento_fecha: c.aviso_aumento_fecha,
     lat: pt ? d.lat : undefined, lng: pt ? d.lng : undefined, punto: pt ? d.punto : undefined, punto_tipo: pt ? d.punto_tipo : undefined, grupo: titulo(d.grupo || '') || ''
   };
 }
@@ -175,6 +176,12 @@ function cliente(num) {
    Los que buscaba OpenStreetMap por la dirección (a veces en otra localidad) se descartan. */
 var TIPOS_OSM = ['exacta', 'entre', 'aprox', 'calle', 'zona', 'lugar'];
 function puntoValido(d) { return d.lat != null && d.punto !== 'auto' && TIPOS_OSM.indexOf(d.punto_tipo) === -1; }
+/* Si ya tiene "Avisarle antes de ir" puesto, la nota que dice que hay que avisar sobra: se saca esa parte */
+function sinNotaAvisar(t, avisar) {
+  t = String(t || '');
+  if (!avisar || !/avis/i.test(t)) return t;
+  return t.split(/\s*(?:[.,;\n]|\s-\s|\/)\s*/).filter(function (x) { return x && !/avis/i.test(x); }).join('. ');
+}
 /* A qué cliente queda cada remito, con lo corregido a mano */
 function duenoRemito(r) {
   var v = IDX.vinculo[r.id];
@@ -196,23 +203,33 @@ function posibles(num) {
   var c = cliente(num);
   return IDX.sueltos.filter(function (r) { return duenoRemito(r) == null && IDX.vinculo[r.id] !== null && parecido(r.cliente_nombre, c.local) >= .6; });
 }
+/* Avisos de la ficha, cada uno con su tipo (y su color en estilo.css: .av-<tipo>).
+   "probador" y "avisar" son datos para tener presentes, no algo para corregir: no cuentan en el filtro "Con avisos" */
+var AVISO_INFO = ['probador', 'avisar'];
 function problemas(num) {
   var c = cliente(num), p = [];
-  if (!norm(c.local)) p.push('No tiene nombre');
-  if (!norm(c.dir)) p.push('No tiene dirección');
-  if (!c.partido) p.push('No tiene partido');
-  if (!String(c.tel || '').replace(/\D/g, '')) p.push('No tiene teléfono');
-  if (c.lat == null) p.push('No tiene punto en el mapa');
-  var tl = telefonos(num); if (tl.ultimo && !tl.ultimo.ficha) p.push('En el último remito usó otro teléfono: ' + tl.ultimo.tel);
-  var dup = IDX.dups[num]; if (dup) p.push('Puede estar repetido con ' + dup.map(function (n) { return provisorio(n) + ' ' + cliente(n).local; }).join(', '));
-  var pos = posibles(num).length; if (pos) p.push(pos + (pos === 1 ? ' remito sin cliente parece' : ' remitos sin cliente parecen') + ' de este cliente');
+  function sumar(tipo, t) { p.push({ tipo: tipo, t: t }); }
+  if (c.lat == null) sumar('mapa', 'No tiene punto en el mapa');
+  var pos = posibles(num).length; if (pos) sumar('remito-si', pos + (pos === 1 ? ' remito sin cliente parece' : ' remitos sin cliente parecen') + ' de este cliente');
   var raros = remitosDe(num).filter(function (r) { return parecidoCli(r.cliente_nombre, num) < .5; }).length;
-  if (raros) p.push(raros + (raros === 1 ? ' remito tiene' : ' remitos tienen') + ' otro nombre');
+  if (raros) sumar('remito-no', raros + (raros === 1 ? ' remito no parece' : ' remitos no parecen') + ' de este local (otro nombre)');
+  var dup = IDX.dups[num]; if (dup) sumar('repetido', 'Puede estar repetido con ' + dup.map(function (n) { return provisorio(n) + ' ' + cliente(n).local; }).join(', '));
+  var suc = posiblesSucursales(num).length; if (suc) sumar('sucursal', suc === 1 ? 'Hay otro local con el mismo nombre o teléfono: ¿es sucursal?' : 'Hay ' + suc + ' locales con el mismo nombre o teléfono: ¿son sucursales?');
+  if (!norm(c.local)) sumar('dato', 'No tiene nombre');
+  if (!norm(c.dir)) sumar('dato', 'No tiene dirección');
+  if (!c.partido) sumar('dato', 'No tiene partido');
+  if (!String(c.tel || '').replace(/\D/g, '')) sumar('dato', 'No tiene teléfono');
+  var tl = telefonos(num); if (tl.ultimo && !tl.ultimo.ficha) sumar('dato', 'En el último remito usó otro teléfono: ' + tl.ultimo.tel);
+  if (c.avisar_antes) sumar('avisar', 'Hay que avisarle ' + (c.avisar_antes === 1 ? '1 día' : c.avisar_antes === 7 ? 'una semana' : c.avisar_antes + ' días') + ' antes de ir');
+  if (c.probador) sumar('probador', 'Tiene probador de crema de ordeñe');
   return p;
 }
+function aCorregir(num) { return problemas(num).filter(function (x) { return AVISO_INFO.indexOf(x.tipo) === -1; }); }
+function avisoHTML(x) { return '<span class="m av-' + x.tipo + '">' + esc(x.t) + '</span>'; }
 
 function indexar() {
   IDX.porNum = {}; D.clientes.forEach(function (c) { IDX.porNum[c.num] = c; });
+  IDX.suc = null;
   IDX.vinculo = {};   // remito id → num (o null)
   Object.keys(AV).forEach(function (n) {
     var d = AV[n].datos || {};
@@ -304,7 +321,7 @@ function visibles() {
   var b = norm(UI.busca);
   return IDX.orden.filter(function (n) {
     var e = av(n).estado, c = cliente(n);
-    if (UI.filtro === 'problemas') { if (e !== 'pendiente' || !problemas(n).length) return false; }
+    if (UI.filtro === 'problemas') { if (e !== 'pendiente' || !aCorregir(n).length) return false; }
     else if (UI.filtro !== 'todos' && e !== UI.filtro) return false;
     if (b) { var txt = norm([c.local, c.dir, c.loc, c.partido, c.num_str, c.cod_viejo, c.tel, c.duenio, c.grupo].join(' ')); if (txt.indexOf(b) === -1) return false; }
     return true;
@@ -339,7 +356,7 @@ function pintarLista(lista) {
     return '<button class="item' + (UI.sel === n ? ' sel' : '') + '" onclick="abrir(' + n + ')">' +
       '<div class="l1"><span class="punto ' + e + '"></span>' + esc(c.local || '(sin nombre)') + ' <span class="cod">' + esc(c.num_str) + '</span></div>' +
       '<div class="l2">' + (c.grupo ? esc(c.grupo) + ' · ' : '') + esc([c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', ') || 'Sin dirección') + '</div>' +
-      (pr.length ? '<div class="marcas">' + pr.slice(0, 3).map(function (p) { return '<span class="m">' + esc(p) + '</span>'; }).join('') + '</div>' : '') +
+      (pr.length ? '<div class="marcas">' + pr.slice(0, 4).map(avisoHTML).join('') + (pr.length > 4 ? '<span class="m">+' + (pr.length - 4) + '</span>' : '') + '</div>' : '') +
       '</button>';
   }).join('') + (lista.length > tope ? '<div class="vacio">Y ' + (lista.length - tope) + ' más: buscá para encontrarlos.</div>' : '')
     : '<div class="vacio">No hay clientes en esta lista.</div>';
@@ -375,7 +392,7 @@ function pintarFicha() {
     '<div class="sub">Cliente provisorio <b>' + esc(c.num_str) + '</b>' + (c.cod_viejo ? ' · antes ' + esc(c.cod_viejo) : '') + ' · alta ' + fechaCorta(c.fecha || c.created_at) +
       ' &nbsp;<span class="estado ' + a.estado + '">' + { pendiente: 'Por revisar', aprobado: 'Aprobado', revisar: 'A revisar', baja: 'De baja' }[a.estado] + '</span>' +
       (c.activo ? '' : ' <span class="estado">Inactivo en la gestión</span>') + '</div>' +
-    (pr.length ? '<div class="problemas"><b>Para mirar:</b><ul>' + pr.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></div>' : '') +
+    (pr.length ? '<div class="problemas"><b>Para mirar:</b><div class="marcas">' + pr.map(avisoHTML).join('') + '</div></div>' : '') +
     anotacionesHTML(c, rem) +
     '<div class="tarjeta"><h2>Datos</h2>' +
       '<div class="fila">' + lista('rubro', 'Rubro', opcionesRubro()) + campo('duenio', 'Dueño/a') + '</div>' +
@@ -388,6 +405,7 @@ function pintarFicha() {
       horariosHTML(c) + '<div class="fila">' + cierraHTML(c) + avisarHTML(c) + '</div>' +
       '<div class="fila">' + campo('tel', 'Teléfono', 'tel') + campo('tel2', 'Otro teléfono', 'tel') + '</div>' + telefonosHTML(n) +
       '<div class="fila fila-exh">' + lista('exhibidores', 'Exhibidores', ['0', '1', '2', '3', '4']) + campo('ruta_notas', 'Notas de la ruta') + '</div>' +
+      probadorHTML(c) +
     '</div>' +
     '<div class="tarjeta t-mapa"><h2>En el mapa</h2>' +
       '<p class="paso-maps">1. Buscalo en Google Maps · 2. En Maps, tocá el local y copiá el link · 3. Tocá <b>Pegar link de Maps</b>.</p>' +
@@ -648,8 +666,13 @@ function cambiarDia(d) {
 function avisarHTML(c) {
   var v = +c.avisar_antes || 0, ops = [[0, 'No hace falta'], [1, '1 día antes'], [2, '2 días antes'], [3, '3 días antes'], [7, 'Una semana antes']];
   if (!ops.some(function (o) { return o[0] === v; })) ops.push([v, v + ' días antes']);
-  return '<label class="campo"><span>Avisarle antes de ir</span><select onchange="cambiarAv(UI.sel,{datos:{avisar_antes:+this.value}});pintarLista()">' +
+  return '<label class="campo"><span>Avisarle antes de ir</span><select onchange="cambiarAv(UI.sel,{datos:{avisar_antes:+this.value}});pintarFicha();pintarLista()">' +
     ops.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
+}
+/* Probador de crema de ordeñe en el local: destildado salvo que lo tildes */
+function probadorHTML(c) {
+  return '<label class="tilde campo-tilde"><input type="checkbox"' + (c.probador ? ' checked' : '') +
+    ' onchange="cambiarAv(UI.sel,{datos:{probador:this.checked}});pintarFicha();pintarLista()"> Tiene probador de crema de ordeñe</label>';
 }
 function editar2(n, k, v) { var o = {}; o[k] = v; cambiarAv(n, { datos: o }); pintarLista(); }
 /* Número de cliente provisorio: P-0123 (sale del número de la base vieja: único y no cambia).
@@ -702,37 +725,63 @@ function anotacionesHTML(c, rem) {
     l.map(function (r) { return '<li><span>Remito ' + fechaCorta(r.fecha || r.created_at) + '</span>' + esc(r.notas) + '</li>'; }).join('') + '</ul></div>';
 }
 function miembros(g, sin) { return g ? IDX.orden.filter(function (x) { return x !== sin && norm(cliente(x).grupo) === norm(g); }) : []; }
-/* Posibles sucursales: mismo teléfono o mismo nombre, en otra dirección */
-function posiblesSucursales(n) {
-  var c = cliente(n), t = telNorm(c.tel) || telNorm(c.tel2), nm = norm(sinNumSucursal(c.local));
-  return IDX.orden.filter(function (x) {
-    if (x === n) return false;
-    var o = cliente(x);
-    if (c.grupo && norm(o.grupo) === norm(c.grupo)) return false;
-    if ((av(n).datos.no_suc || []).indexOf(x) !== -1) return false;         // ya dijiste que no son sucursales
-    var on = norm(sinNumSucursal(o.local));
-    if (norm(o.dir) === norm(c.dir) && norm(o.local) === norm(c.local)) return false;   // eso es un repetido, no una sucursal
-    return (t && (telNorm(o.tel) === t || telNorm(o.tel2) === t)) || (nm.length > 3 && on === nm);
-  }).slice(0, 6);
+/* Índice por nombre (sin el número de sucursal) y por teléfono, para no recorrer todos los clientes por cada uno.
+   Se rearma cuando cambia algo (cambiarAv / sincronizar / indexar lo vacían) */
+function indiceSuc() {
+  if (IDX.suc) return IDX.suc;
+  var s = { nombre: {}, tel: {}, c: {} };
+  IDX.orden.forEach(function (x) {
+    var o = cliente(x), nm = norm(sinNumSucursal(o.local));
+    s.c[x] = o;
+    if (nm.length > 3) (s.nombre[nm] = s.nombre[nm] || []).push(x);
+    [telNorm(o.tel), telNorm(o.tel2)].forEach(function (t) { if (t && (s.tel[t] = s.tel[t] || []).indexOf(x) === -1) s.tel[t].push(x); });
+  });
+  return (IDX.suc = s);
 }
+/* Posibles sucursales: mismo teléfono o mismo nombre, en otra dirección. Nunca se juntan solas:
+   se tildan a mano en la ficha */
+function posiblesSucursales(n) {
+  var s = indiceSuc(), c = s.c[n], t = telNorm(c.tel) || telNorm(c.tel2), nm = norm(sinNumSucursal(c.local)), no = av(n).datos.no_suc || [];
+  var cand = (s.nombre[nm] || []).concat(t ? s.tel[t] || [] : []);
+  return cand.filter(function (x, i) {
+    if (x === n || cand.indexOf(x) !== i) return false;
+    var o = s.c[x];
+    if (c.grupo && norm(o.grupo) === norm(c.grupo)) return false;
+    if (no.indexOf(x) !== -1) return false;                                   // ya dijiste que no son sucursales
+    return !(norm(o.dir) === norm(c.dir) && norm(o.local) === norm(c.local));  // eso es un repetido, no una sucursal
+  }).sort(function (a, b) { return a - b; }).slice(0, 6);
+}
+/* Las del grupo y las posibles, cada una con su tilde "es del mismo grupo" (las posibles arrancan destildadas) */
 function grupoHTML(n) {
   var c = cliente(n), m = miembros(c.grupo, n), pos = posiblesSucursales(n);
-  function chip(x) { var o = cliente(x); return '<button class="btn chico" onclick="abrir(' + x + ')">' + esc(o.local) + (o.dir ? ' · ' + esc(o.dir) : '') + '</button>'; }
+  function fila(x, dentro) {
+    var o = cliente(x);
+    return '<div class="suc-pos"><label class="tilde"><input type="checkbox"' + (dentro ? ' checked' : '') + ' onchange="mismoGrupo(' + n + ',' + x + ',this.checked)"> ' +
+      '<span><b>' + esc(o.local) + '</b>' + (o.dir ? ' · ' + esc([o.dir, o.loc].filter(Boolean).join(', ')) : '') + ' <small>' + esc(o.num_str) + '</small></span></label>' +
+      '<button class="btn chico" onclick="abrir(' + x + ')">Ver</button>' +
+      (dentro ? '' : '<button class="btn chico" onclick="noSonSucursales(' + n + ',' + x + ')">No, son distintos</button>') + '</div>';
+  }
   return auto('grupo', 'Grupo de sucursales (cadena). Vacío = no es sucursal de nadie', opciones('grupo')) +
-    (m.length ? '<div class="grupo-l"><span>Otras sucursales del grupo:</span> ' + m.map(chip).join(' ') +
-      (sinNumerar(c.grupo).length ? ' <button class="btn chico prim" onclick="numerarSucursales(cliente(' + n + ').grupo)">Numerar sucursales (I, II, III…)</button>' : '') + '</div>' : '') +
-    (pos.length ? '<div class="grupo-l"><span>Pueden ser sucursales (mismo teléfono o mismo nombre):</span>' + pos.map(function (x) {
-      return '<div class="suc-pos">' + chip(x) + ' <button class="btn chico prim" onclick="juntar(' + n + ',' + x + ')">Juntar en un grupo</button>' +
-        '<button class="btn chico" onclick="noSonSucursales(' + n + ',' + x + ')">No, son locales distintos</button></div>';
-    }).join('') + '</div>' : '') +
+    (m.length || pos.length ? '<div class="grupo-l"><span>Tildá las que son sucursales del mismo grupo' + (pos.length ? ' (las destildadas tienen el mismo nombre o teléfono)' : '') + ':</span>' +
+      m.map(function (x) { return fila(x, true); }).join('') + pos.map(function (x) { return fila(x, false); }).join('') +
+      (m.length && sinNumerar(c.grupo).length ? '<button class="btn chico prim" onclick="numerarSucursales(cliente(' + n + ').grupo)">Numerar sucursales (I, II, III…)</button>' : '') + '</div>' : '') +
     '<div class="grupo-l"><button class="btn chico" onclick="buscarSucursal(' + n + ')">+ Es sucursal de otro cliente…</button></div>';
+}
+/* Tilde de "mismo grupo": tildada junta los dos locales; destildada saca al otro del grupo */
+function mismoGrupo(n, x, si) {
+  if (si) return juntar(n, x);
+  var g = cliente(n).grupo;
+  editar2(x, 'grupo', '');
+  if (!miembros(g, n).length) editar2(n, 'grupo', '');   // si quedó sola, ya no es grupo
+  aviso(cliente(x).local + ' ya no está en el grupo ' + g);
+  pintarFicha();
 }
 function juntar(n, x) {
   var a = cliente(n), b = cliente(x);
   var g = a.grupo || b.grupo;
   if (!g) {
-    g = prompt('Nombre del grupo (la cadena)', comun(a.local, b.local) || a.local);
-    if (!g || !g.trim()) return;
+    g = prompt('Nombre del grupo (la cadena)', comun(sinNumSucursal(a.local), sinNumSucursal(b.local)) || sinNumSucursal(a.local));
+    if (!g || !g.trim()) return pintarFicha();
   }
   g = titulo(g.trim());
   [n, x].forEach(function (k) { if (norm(cliente(k).grupo) !== norm(g)) editar2(k, 'grupo', g); });
@@ -992,7 +1041,7 @@ function armarSubida() {
       num: o.num, num_str: c.num_str, local: (c.local || '').trim() || '(sin nombre)', dir: c.dir || null, loc: c.loc || null, partido: c.partido || null,
       tel: c.tel || null, tel2: c.tel2 || null, rubro: c.rubro || null, duenio: c.duenio || null, ruta: ruta,
       exhibidores: c.exhibidores != null ? +c.exhibidores || 0 : 1, activo: a.estado === 'baja' ? false : o.activo !== false,
-      grupo: c.grupo || null, avisar_antes: +c.avisar_antes || 0, aviso_aumento: !!o.aviso_aumento, aviso_aumento_fecha: iso(o.aviso_aumento_fecha),
+      grupo: c.grupo || null, avisar_antes: +c.avisar_antes || 0, probador_ordenie: !!c.probador, aviso_aumento: !!o.aviso_aumento, aviso_aumento_fecha: iso(o.aviso_aumento_fecha),
       fecha: iso(o.fecha) || (o.created_at ? o.created_at.slice(0, 10) : null), lat: c.lat != null ? c.lat : null, lng: c.lng != null ? c.lng : null,
       revisado_at: a.estado === 'aprobado' || a.estado === 'baja' ? (a.actualizado || ahora) : null, created_at: o.created_at || ahora
     };
