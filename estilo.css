@@ -239,3 +239,39 @@ body.oscuro .rem-caja .btn { background: #fff; color: #1e1a1a; border-color: #ec
 body.oscuro .capa-calles { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); }
 body.oscuro .leaflet-container { background: #1a1a1a; }
 .tema { background: rgba(255,255,255,.18); border: 0; color: #fff; border-radius: 99px; width: 32px; height: 32px; font-size: 16px; line-height: 1; flex: none; }
+
+/* ── Teléfono: todo en una columna y con aire ── */
+@media (max-width: 600px) {
+  /* barra: nombre y estado arriba, pestañas abajo a lo ancho; no queda fija para dejar más lugar */
+  .barra { position: static; gap: 6px 10px; padding: calc(env(safe-area-inset-top) + 8px) 12px 6px; }
+  .marca { font-size: 16px; }
+  .sync { order: 2; margin-left: auto; }
+  .tema { order: 3; }
+  .pestanas { order: 4; flex-basis: 100%; }
+  .pestanas button { flex: 1; padding: 8px 6px; }
+  .lista-cab { top: 0; }
+  .lista-col { min-height: 100vh; }
+  /* ficha */
+  .ficha { padding: 12px 10px 120px; }
+  .ficha .tarjeta { padding: 14px 12px; border-radius: 14px; }
+  .ficha h1 { font-size: 22px; }
+  .fila { flex-direction: column; gap: 0; }
+  .campo { margin-bottom: 14px; }
+  .campo span { font-size: 13px; }
+  .campo input, .campo select, .campo textarea, .busca-mapa input, .g-busca input { padding: 12px; font-size: 16px; }
+  .con-boton { flex-wrap: wrap; }
+  .con-boton input { flex: 1 1 100%; }
+  .con-boton .btn { flex: 1; padding: 9px 8px; }
+  .dias { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .dias .btn.chico { padding: 9px 0; font-size: 13px; }
+  .franja { gap: 6px; }
+  .franja > span:first-child { width: 54px; }
+  .franja input { max-width: none; padding: 10px 8px; }
+  .btn.chico { padding: 8px 12px; font-size: 14px; }
+  .mapa { height: 300px; }
+  .mapa-pie .btn { flex: 1 1 auto; text-align: center; }
+  .tels .tel .btn { margin-top: 6px; }
+  .acciones .btn { flex: 1; padding: 12px 6px; }
+  .sug-cab { flex-direction: column; }
+  .item { padding: 12px 14px; }
+}
