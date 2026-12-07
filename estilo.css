@@ -199,9 +199,10 @@ input, select, textarea { font: inherit; font-size: 16px; }
 }
 
 /* Buscador de direcciones arriba del mapa */
-.busca-mapa { position: relative; margin: 6px 0 8px; }
-.busca-mapa input { width: 100%; padding: 9px 11px; border: 1px solid var(--borde); border-radius: 9px; background: var(--campo); font-size: 15px; }
-.busca-mapa .sugs { z-index: 1400; }
+.paso-maps { margin: 0 0 8px; font-size: 13px; color: var(--gris); }
+.bots-maps { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.bots-maps .btn { flex: 1 1 auto; }
+.coords { width: 100%; margin-bottom: 8px; padding: 9px 11px; border: 1px solid var(--borde); border-radius: 9px; background: var(--campo); color: var(--texto); font-size: 15px; }
 .sugs button.on { background: var(--rosa-suave); }
 
 /* Botón de fachada pegado al pin */
@@ -245,7 +246,7 @@ body.oscuro .leaflet-container { background: #1a1a1a; }
   .fila { flex-direction: column; gap: 0; }
   .campo { margin-bottom: 14px; }
   .campo span { font-size: 13px; }
-  .campo input, .campo select, .campo textarea, .busca-mapa input { padding: 12px; font-size: 16px; }
+  .campo input, .campo select, .campo textarea, .coords { padding: 12px; font-size: 16px; }
   .con-boton { flex-wrap: wrap; }
   .con-boton input { flex: 1 1 100%; }
   .con-boton .btn { flex: 1; padding: 9px 8px; }
