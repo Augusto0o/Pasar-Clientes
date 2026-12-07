@@ -128,13 +128,21 @@ async function sincronizar() {
     }
     /* Traer lo que se hizo en el otro dispositivo */
     var remotas = await nueva('migra_avance?select=*');
-    var cambio = false;
+    var cambio = false, cambioSel = false;
     remotas.forEach(function (f) {
       if (f.num < 0) return;
       var loc = AV[f.num];
-      if (!loc || (f.actualizado > (loc.actualizado || '') && !PEND[f.num])) { AV[f.num] = { estado: f.estado, datos: f.datos || {}, actualizado: f.actualizado }; cambio = true; }
+      if (!loc || (f.actualizado > (loc.actualizado || '') && !PEND[f.num])) { AV[f.num] = { estado: f.estado, datos: f.datos || {}, actualizado: f.actualizado }; cambio = true; if (f.num === UI.sel) cambioSel = true; }
     });
-    if (cambio) { guardarLS('pc_avance', AV); indexar(); pintar(); }
+    if (cambio) {
+      guardarLS('pc_avance', AV); indexar();
+      if (UI.pest === 'clientes' && $('lista')) {
+        pintarLista();
+        /* la ficha abierta solo se rearma si cambió en el otro dispositivo y no estás escribiendo en ella */
+        var ae = document.activeElement;
+        if (cambioSel && !(ae && ae.closest && ae.closest('.ficha'))) pintarFicha();
+      } else pintar();
+    }
     pintarSync();
   } catch (e) { pintarSync(navigator.onLine ? 'No se pudo guardar en la base: reintenta solo' : 'Sin señal: queda en el teléfono'); }
 }
@@ -331,9 +339,13 @@ function abrir(n) { UI.dirMano = false; UI.sel = n; UI.movil = innerWidth <= 860
 function volverLista() { UI.sel = null; pintar(); }
 
 var MAPA = null, PIN = null;
+var FICHA_DE = null;
 function pintarFicha() {
   var col = $('ficha-col');
-  if (MAPA) { MAPA.remove(); MAPA = null; }
+  var tarjMapa = MAPA && FICHA_DE === UI.sel && UI.sel != null ? col.querySelector('.t-mapa') : null, arriba = col.scrollTop, arribaV = scrollY;
+  if (tarjMapa) tarjMapa.remove();
+  else if (MAPA) { MAPA.remove(); MAPA = null; }
+  FICHA_DE = UI.sel;
   if (UI.sel == null) { col.innerHTML = '<div class="vacio">Elegí un cliente de la lista.</div>'; return; }
   var n = UI.sel, c = cliente(n), a = av(n), pr = problemas(n), rem = remitosDe(n), pos = posibles(n);
   rem.sort(function (x, y) { return (iso(y.fecha) || '').localeCompare(iso(x.fecha) || '') || y.id - x.id; });
@@ -365,12 +377,15 @@ function pintarFicha() {
         '<button class="btn chico" id="btn-pin" onclick="dirDelPinYa()"' + (UI.dirMano ? '' : ' hidden') + '>Usar la del pin</button></div></label>' +
       '<div class="fila">' + auto('loc', 'Localidad', opciones('loc')) + auto('partido', 'Partido', opciones('partido')) + '</div>' +
       grupoHTML(n) +
-      horariosHTML(c) + cierraHTML(c) + avisarHTML(c) +
+      horariosHTML(c) + '<div class="fila">' + cierraHTML(c) + avisarHTML(c) + '</div>' +
       '<div class="fila">' + campo('tel', 'Teléfono', 'tel') + campo('tel2', 'Otro teléfono', 'tel') + '</div>' + telefonosHTML(n) +
-      '<div class="fila">' + lista('exhibidores', 'Exhibidores', ['0', '1', '2', '3', '4']) + '<span></span></div>' +
-      campo('ruta_notas', 'Notas de la ruta') +
+      '<div class="fila fila-exh">' + lista('exhibidores', 'Exhibidores', ['0', '1', '2', '3', '4']) + campo('ruta_notas', 'Notas de la ruta') + '</div>' +
     '</div>' +
-    '<div class="tarjeta"><h2>En el mapa</h2><div class="mapa" id="mapa"></div>' +
+    '<div class="tarjeta t-mapa"><h2>En el mapa</h2>' +
+      '<div class="busca-mapa"><input id="busca-mapa" type="search" placeholder="Buscar una dirección (ej: Av. Calchaquí 1234, Quilmes)" autocomplete="off" oninput="buscaMapa(this.value)" onkeydown="teclaMapa(event)" onblur="setTimeout(cerrarBuscaMapa,200)">' +
+      '<div class="sugs" id="sugs-mapa" hidden></div></div>' +
+      '<div class="mapa-pie" style="margin:-2px 0 8px"><button class="btn chico" onclick="buscarEnGoogle(' + n + ')">Buscar en Google Maps</button></div>' +
+      '<div class="mapa" id="mapa"></div>' +
       '<div class="mapa-pie"><span id="pie-txt">' + textoPunto(c) + '</span></div>' +
       '<label class="campo" style="margin-top:8px"><span>Coordenadas (se guardan en la ficha). Podés pegar las de Google Maps o un link de Google Maps.</span>' +
         '<input id="coords" inputmode="decimal" value="' + (c.lat != null ? c.lat + ', ' + c.lng : '') + '" placeholder="-34.8123, -58.2765" onchange="pegarCoords(' + n + ',this.value)"></label>' +
@@ -391,7 +406,11 @@ function pintarFicha() {
     '<button class="btn" onclick="marcar(' + n + ',\'baja\')">De baja</button>' +
     '<button class="btn ok" onclick="marcar(' + n + ',\'aprobado\')">Está bien · siguiente</button>' +
   '</div>';
-  pintarMapa(n);
+  if (tarjMapa) {
+    col.querySelector('.t-mapa').replaceWith(tarjMapa);
+    col.scrollTop = arriba; if (UI.movil) scrollTo(0, arribaV);
+    var pt = $('pie-txt'); if (pt) pt.textContent = textoPunto(c);
+  } else pintarMapa(n);
 }
 function filaRemito(r, n, posible) {
   var prods = json(r.productos), u = +r.unidades || (Array.isArray(prods) ? prods.reduce(function (s, p) { return s + (+p.cant || 0); }, 0) : 0);
@@ -418,16 +437,30 @@ function pintarMapa(n) {
   if (hay) ponerPin(n, c.lat, c.lng);
   MAPA.on('click', function (e) { guardarPunto(n, e.latlng.lat, e.latlng.lng, 'manual'); ponerPin(n, e.latlng.lat, e.latlng.lng); dirDelPin(n, e.latlng.lat, e.latlng.lng); });
   if (typeof L !== 'undefined') setTimeout(function () { if (MAPA) MAPA.invalidateSize(); }, 50);
-  if (!hay && c.dir && !av(n).datos.sin_resultado) buscarDir(n, true);
+  /* El mapa arranca en la dirección de la ficha: si no tiene punto, o si el punto automático
+     se buscó con otra dirección (o con el buscador viejo), se busca de nuevo. El puesto a mano no se toca. */
+  var dd = av(n).datos;
+  if (c.dir && (hay ? c.punto !== 'manual' && dd.dir_buscada !== c.dir : !dd.sin_resultado)) buscarDir(n, true);
+  else if (!hay) centrarEnLoc(n);
+}
+/* Sin punto ni dirección encontrada: al menos mostrar la localidad */
+async function centrarEnLoc(n) {
+  var c = cliente(n); if (!c.loc && !c.partido) return;
+  try {
+    var r = await fetch('https://photon.komoot.io/api/?limit=1&bbox=-59.6,-35.4,-57.6,-34.2&q=' + encodeURIComponent([c.loc, c.partido !== c.loc ? c.partido : '', 'Buenos Aires'].filter(Boolean).join(', ')));
+    var f = ((await r.json()).features || [])[0];
+    if (f && UI.sel === n && MAPA && cliente(n).lat == null) MAPA.setView([f.geometry.coordinates[1], f.geometry.coordinates[0]], 15);
+  } catch (e) {}
 }
 function ponerPin(n, lat, lng) {
   if (PIN && MAPA && MAPA.hasLayer(PIN)) MAPA.removeLayer(PIN);
   PIN = L.marker([lat, lng], { draggable: true }).addTo(MAPA);
-  PIN.on('dragend', function () { var p = PIN.getLatLng(); guardarPunto(n, p.lat, p.lng, 'manual'); dirDelPin(n, p.lat, p.lng); });
+  PIN.on('dragend', function () { var p = PIN.getLatLng(); guardarPunto(n, p.lat, p.lng, 'manual'); dirDelPin(n, p.lat, p.lng); PIN.openPopup(); });
+  PIN.bindPopup('<button class="btn chico prim" onclick="verCalle(' + n + ')">Ver la fachada</button>', { closeButton: false, autoClose: false, closeOnClick: false, className: 'pop-fachada' }).openPopup();
 }
 function guardarPunto(n, lat, lng, origen) {
   lat = +(+lat).toFixed(6); lng = +(+lng).toFixed(6);
-  cambiarAv(n, { datos: { lat: lat, lng: lng, punto: origen, sin_resultado: false } });
+  cambiarAv(n, { datos: { lat: lat, lng: lng, punto: origen, sin_resultado: false, dir_buscada: origen === 'auto' ? cliente(n).dir : null } });
   if (UI.sel === n) {
     var ci = $('coords'); if (ci) ci.value = lat + ', ' + lng;
     var pt = $('pie-txt'); if (pt) pt.textContent = textoPunto(cliente(n));
@@ -472,6 +505,113 @@ function verCalle(n) {
   fondo.addEventListener('click', function (e) { if (e.target === fondo) cerrar(); });
   $('sv-cerrar').onclick = cerrar;
 }
+/* Google Maps dentro de la página (provisorio, sin clave de Google).
+   Google no deja leer nada de su ventana, así que las sugerencias y las coordenadas salen de
+   OpenStreetMap y Google muestra el pin justo en esas coordenadas: lo que ves es lo que se guarda. */
+var GM = { n: null, t: null, l: [], i: -1, q: '', elegido: null };
+function buscarEnGoogle(n) {
+  if ($('g-fondo')) cerrarGoogle();
+  var c = cliente(n), q = ($('busca-mapa') && $('busca-mapa').value.trim()) || [c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', ');
+  GM = { n: n, t: null, l: [], i: -1, q: '', elegido: null };
+  var fondo = document.createElement('div'); fondo.className = 'sv-fondo'; fondo.id = 'g-fondo';
+  fondo.innerHTML = '<div class="sv-caja g-caja"><div class="sv-cab g-cab"><b>' + esc(c.local) + '</b>' +
+    '<div class="g-busca"><input id="g-q" type="search" autocomplete="off" value="' + esc(q) + '" placeholder="Escribí la dirección" oninput="gSugerir(this.value)" onkeydown="gTecla(event)" onblur="setTimeout(gCerrarSugs,200)">' +
+    '<div class="sugs" id="g-sugs" hidden></div></div>' +
+    '<button class="btn chico" onclick="cerrarGoogle()">Cerrar</button></div>' +
+    '<iframe id="g-frame" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>' +
+    '<div class="g-pie"><span id="g-texto">Elegí una sugerencia o apretá Enter.</span><span class="g-bots">' +
+    '<button class="btn" id="g-ver" onclick="gVerGoogle()">Ver qué encuentra Google</button>' +
+    '<button class="btn" id="g-calle" onclick="gVerCalle()" disabled>Ver la fachada</button>' +
+    '<button class="btn ok" id="g-usar" onclick="gUsar()" disabled>Usar este pin y esta dirección</button></span></div></div>';
+  document.body.appendChild(fondo);
+  fondo.addEventListener('click', function (e) { if (e.target === fondo) cerrarGoogle(); });
+  if (c.lat != null) gMostrar({ pos: [c.lat, c.lng], dir: c.dir, loc: c.loc, partido: c.partido, actual: true });
+  else if (q) gBuscarTexto(q);
+  $('g-q').focus();
+}
+function gSugerir(q) {
+  clearTimeout(GM.t); GM.q = q;
+  if (q.trim().length < 3) { gCerrarSugs(); return; }
+  GM.t = setTimeout(async function () {
+    try {
+      var r = await fetch('https://photon.komoot.io/api/?limit=6&lat=-34.8&lon=-58.3&bbox=-59.6,-35.4,-57.6,-34.2&q=' + encodeURIComponent(q));
+      var d = await r.json(); if (GM.q !== q) return;
+      GM.l = (d.features || []).filter(function (f) { return f.properties && f.properties.countrycode === 'AR'; }); GM.i = -1; gPintarSugs();
+    } catch (e) {}
+  }, 250);
+}
+function gPintarSugs() {
+  var b = $('g-sugs'); if (!b) return;
+  b.hidden = !GM.l.length;
+  b.innerHTML = GM.l.map(function (f, i) { return '<button type="button" class="' + (i === GM.i ? 'on' : '') + '" onmousedown="event.preventDefault();gElegir(' + i + ')">' + esc(textoLugar(f.properties)) + '</button>'; }).join('');
+}
+function gCerrarSugs() { var b = $('g-sugs'); if (b) b.hidden = true; }
+function gTecla(e) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!GM.l.length) return; e.preventDefault(); GM.i = (GM.i + (e.key === 'ArrowDown' ? 1 : -1) + GM.l.length) % GM.l.length; gPintarSugs(); }
+  else if (e.key === 'Escape') gCerrarSugs();
+  else if (e.key === 'Enter') { e.preventDefault(); if (GM.l.length && !$('g-sugs').hidden) gElegir(Math.max(GM.i, 0)); else gBuscarTexto(e.target.value); }
+}
+async function gElegir(i) {
+  var f = GM.l[i]; if (!f) return;
+  var p = f.properties, q = $('g-q').value;
+  var calle = p.street || (p.type === 'street' ? p.name : '') || '', num = p.housenumber || ((q.match(/\b(\d{1,5})\b/) || [])[1] || '');
+  var pos = [f.geometry.coordinates[1], f.geometry.coordinates[0]], loc = p.city || p.district || p.locality || '';
+  gCerrarSugs(); $('g-q').value = textoLugar(p) + (num && !p.housenumber ? ' (altura ' + num + ')' : '');
+  if (calle && num && !p.housenumber) { try { var g = await geocodificar({ dir: calle + ' ' + num, loc: loc, partido: p.county || '' }); if (g) pos = g; } catch (e) {} }
+  gMostrar({ pos: pos, dir: calle ? titulo(calle) + (num ? ' ' + num : '') : '', loc: loc, partido: p.county || '' });
+}
+async function gBuscarTexto(q) {
+  if (!q.trim()) return;
+  $('g-texto').textContent = 'Buscando…';
+  try {
+    var r = await fetch('https://photon.komoot.io/api/?limit=6&lat=-34.8&lon=-58.3&bbox=-59.6,-35.4,-57.6,-34.2&q=' + encodeURIComponent(q));
+    GM.l = ((await r.json()).features || []).filter(function (f) { return f.properties && f.properties.countrycode === 'AR'; });
+    if (GM.l.length) return gElegir(0);
+  } catch (e) {}
+  $('g-texto').textContent = 'No encontré esa dirección: probá escribirla distinto.';
+}
+/* Alternar: lo que encuentra el buscador de Google con el texto escrito (sin sugerencias, pero es Google)
+   y nuestro pin. Sirve para comparar: si coinciden, se usa el nuestro. */
+/* Street View en el lugar de nuestro pin, dentro de la misma ventana */
+function gVerCalle() {
+  var l = GM.elegido, b = $('g-calle'); if (!l) return;
+  if (GM.verCalle) { gMostrar(l); return; }
+  GM.verCalle = true; GM.verGoogle = false; $('g-ver').textContent = 'Ver qué encuentra Google'; b.textContent = 'Volver al mapa';
+  $('g-frame').src = 'https://maps.google.com/maps?layer=c&cbll=' + l.pos[0] + ',' + l.pos[1] + '&cbp=11,0,0,0,0&output=svembed';
+  $('g-texto').innerHTML = 'Fachada en el lugar del pin. Si es el local, tocá Usar.';
+}
+function gVerGoogle() {
+  var b = $('g-ver'); GM.verCalle = false; $('g-calle').textContent = 'Ver la fachada';
+  if (GM.verGoogle) { GM.verGoogle = false; b.textContent = 'Ver qué encuentra Google'; if (GM.elegido) gMostrar(GM.elegido); return; }
+  var q = $('g-q').value.replace(/\s*\(altura \d+\)$/, '').trim(); if (!q) return;
+  if (!/argentina|buenos aires|caba/i.test(q)) q += ', Buenos Aires, Argentina';
+  GM.verGoogle = true; b.textContent = 'Volver a nuestro pin';
+  $('g-frame').src = 'https://maps.google.com/maps?q=' + encodeURIComponent(q) + '&z=17&hl=es&output=embed';
+  $('g-texto').innerHTML = 'Esto encuentra <b>Google</b>. ' + (GM.elegido && !GM.elegido.actual ? 'Si es el mismo lugar que nuestro pin, tocá Usar.' : 'Elegí una sugerencia arriba para tener nuestro pin.');
+}
+/* Google muestra el pin en estas coordenadas exactas */
+function gMostrar(l) {
+  GM.elegido = l; GM.verGoogle = false; GM.verCalle = false; var vb = $('g-ver'); if (vb) vb.textContent = 'Ver qué encuentra Google';
+  var cb = $('g-calle'); if (cb) { cb.textContent = 'Ver la fachada'; cb.disabled = false; }
+  $('g-frame').src = 'https://maps.google.com/maps?q=' + l.pos[0] + ',' + l.pos[1] + '&z=18&hl=es&output=embed';
+  var sl = l.loc ? separarLoc(l.loc) : { loc: '', partido: '' }, par = l.partido ? partidoCanon(l.partido) : sl.partido;
+  l.loc2 = sl.loc; l.par2 = par;
+  $('g-texto').innerHTML = (l.actual ? 'Así está guardado ahora: ' : 'Se va a guardar: ') + '<b>' + esc([l.dir, sl.loc, par !== sl.loc ? par : ''].filter(Boolean).join(', ') || 'el punto') + '</b>';
+  $('g-usar').disabled = !!l.actual;
+}
+function gUsar() {
+  var l = GM.elegido, n = GM.n; if (!l || UI.sel !== n) return;
+  guardarPunto(n, l.pos[0], l.pos[1], 'manual');
+  if (l.dir) editar2(n, 'dir', l.dir);
+  if (l.loc2) editar2(n, 'loc', l.loc2);
+  if (l.par2) editar2(n, 'partido', l.par2);
+  var i = $('dir'); if (i) i.value = cliente(n).dir || '';
+  ['loc', 'partido'].forEach(function (k) { var e = document.querySelector('.ficha [data-k="' + k + '"]'); if (e) e.value = cliente(n)[k] || ''; });
+  if (MAPA) { ponerPin(n, l.pos[0], l.pos[1]); MAPA.setView(l.pos, 18); }
+  cerrarGoogle();
+  aviso('Listo: ' + (cliente(n).dir || 'punto guardado'));
+}
+function cerrarGoogle() { var f = $('g-fondo'); if (f) f.remove(); }
 /* ── Mayúsculas prolijas ── */
 var CHICAS = ['de', 'del', 'y', 'e'];
 function titulo(s) {
@@ -560,7 +700,7 @@ function horariosHTML(c) {
     return '<div class="franja"><span>' + et + '</span><input type="time" value="' + v[0] + '" onchange="cambiarHora(' + i + ',0,this.value)"><span>a</span>' +
       '<input type="time" value="' + v[1] + '" onchange="cambiarHora(' + i + ',1,this.value)"></div>';
   }
-  return '<div class="campo"><span>Horario de atención' + ((c.horarios || []).length ? '' : ' (todavía no tenía: se guarda 9 a 13)') + '</span>' +
+  return '<div class="campo horas"><span>Horario de atención' + ((c.horarios || []).length ? '' : ' (todavía no tenía: se guarda 9 a 13)') + '</span>' +
     fr(0, 'Mañana', f[0]) +
     (tarde ? fr(1, 'Tarde', tarde) + '<button class="btn chico" onclick="sinTarde()">Sacar la tarde</button>'
       : '<button class="btn chico" onclick="conTarde()">+ Agregar horario de la tarde</button>') + '</div>';
@@ -575,13 +715,14 @@ function sinTarde() { var f = franjas(cliente(UI.sel)).slice(0, 1); guardarFranj
 var DIAS = [[1, 'Lun'], [2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [0, 'Dom']];
 function cierraHTML(c) {
   return '<div class="campo"><span>Días que está cerrado <small>· tocá los días que no abre</small></span><div class="dias">' +
-    DIAS.map(function (d) { var on = c.cierra.indexOf(d[0]) !== -1; return '<button class="btn chico' + (on ? ' on' : '') + '" onclick="cambiarDia(' + d[0] + ')">' + d[1] + '</button>'; }).join('') +
+    DIAS.map(function (d) { var on = c.cierra.indexOf(d[0]) !== -1; return '<button class="btn chico' + (on ? ' on' : '') + '" data-d="' + d[0] + '" onclick="cambiarDia(' + d[0] + ')">' + d[1] + '</button>'; }).join('') +
     '</div></div>';
 }
 function cambiarDia(d) {
   var l = cliente(UI.sel).cierra.slice(), i = l.indexOf(d);
   if (i === -1) l.push(d); else l.splice(i, 1);
-  cambiarAv(UI.sel, { datos: { cierra: l } }); pintarFicha();
+  cambiarAv(UI.sel, { datos: { cierra: l } });
+  var b = document.querySelector('.dias [data-d="' + d + '"]'); if (b) b.classList.toggle('on', i === -1);
 }
 /* Avisar antes de ir: días de anticipación (0 = no hace falta). Es el mismo campo que usa la gestión nueva */
 function avisarHTML(c) {
@@ -606,13 +747,17 @@ async function dirDelPin(n, lat, lng) {
     _ultGeo = Date.now();
     var r = await fetch('https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&accept-language=es&lat=' + lat + '&lon=' + lng);
     var d = await r.json(), a = (d && d.address) || {};
-    if (!a.road) return;
+    if (!a.road) { aviso('No encontré la calle de ese punto: escribila con "Poner a mano"', true); return; }
     var c = cliente(n), numViejo = (String(c.dir || '').match(/\d+\s*$/) || [''])[0].trim();
     var dir = titulo(a.road) + (a.house_number ? ' ' + a.house_number : numViejo ? ' ' + numViejo : '');
     editar2(n, 'dir', dir);
-    var loc = a.town || a.city || a.village || a.suburb, par = a.county || a.state_district;
-    if (loc && !c.loc) editar2(n, 'loc', separarLoc(loc).loc);
-    if (par && !cliente(n).partido) editar2(n, 'partido', partidoCanon(par));
+    /* La localidad y el partido salen del punto (antes solo se llenaban si estaban vacíos y quedaban los viejos).
+       Se prefiere el barrio si es una localidad conocida (ej: Bernal, Solano) y si no, la ciudad. */
+    var cands = [a.suburb, a.quarter, a.neighbourhood, a.town, a.city, a.village].filter(Boolean);
+    var loc = cands.find(function (x) { return locConocida(norm(x)); }) || a.town || a.city || a.village || a.suburb;
+    var sl = loc ? separarLoc(loc) : null, par = a.state_district || a.county;
+    if (sl && sl.loc) editar2(n, 'loc', sl.loc);
+    if (par) editar2(n, 'partido', partidoCanon(par)); else if (sl && sl.partido) editar2(n, 'partido', sl.partido);
     if (UI.sel === n) {
       var i = $('dir'); if (i) i.value = cliente(n).dir;
       ['loc', 'partido'].forEach(function (k) { var e = document.querySelector('.ficha [data-k="' + k + '"]'); if (e) e.value = cliente(n)[k] || ''; });
@@ -756,15 +901,93 @@ function elegir(k, sel) {
   editar(k, v);
   if (sel.value === '__otro') pintarFicha();
 }
+/* Buscador arriba del mapa: sugerencias mientras escribís (Photon, de OpenStreetMap, hecho para
+   buscar al tipear) y al elegir o apretar Enter pone el pin y llena dirección, localidad y partido */
+var BM = { t: null, l: [], i: -1, q: '' };
+function buscaMapa(q) {
+  clearTimeout(BM.t); BM.q = q;
+  if (q.trim().length < 3) { cerrarBuscaMapa(); return; }
+  BM.t = setTimeout(async function () {
+    try {
+      var r = await fetch('https://photon.komoot.io/api/?limit=6&lat=-34.8&lon=-58.3&bbox=-59.6,-35.4,-57.6,-34.2&q=' + encodeURIComponent(q));
+      var d = await r.json();
+      if (BM.q !== q) return;
+      BM.l = (d.features || []).filter(function (f) { return f.properties && f.properties.countrycode === 'AR'; });
+      BM.i = -1; pintarBuscaMapa();
+    } catch (e) {}
+  }, 250);
+}
+function textoLugar(p) {
+  var calle = p.street || p.name || '', num = p.housenumber || '';
+  var l1 = (p.street && p.name && p.name !== p.street ? p.name + ' · ' : '') + calle + (num ? ' ' + num : '');
+  return [l1, p.city || p.district || p.locality, p.county].filter(Boolean).join(', ');
+}
+function pintarBuscaMapa() {
+  var b = $('sugs-mapa'); if (!b) return;
+  b.hidden = !BM.l.length;
+  b.innerHTML = BM.l.map(function (f, i) { return '<button type="button" class="' + (i === BM.i ? 'on' : '') + '" onmousedown="event.preventDefault();elegirLugar(' + i + ')">' + esc(textoLugar(f.properties)) + '</button>'; }).join('');
+}
+function cerrarBuscaMapa() { var b = $('sugs-mapa'); if (b) b.hidden = true; }
+function teclaMapa(e) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!BM.l.length) return; e.preventDefault(); BM.i = (BM.i + (e.key === 'ArrowDown' ? 1 : -1) + BM.l.length) % BM.l.length; pintarBuscaMapa(); }
+  else if (e.key === 'Escape') cerrarBuscaMapa();
+  else if (e.key === 'Enter') { e.preventDefault(); if (BM.l.length) elegirLugar(Math.max(BM.i, 0)); else buscarTexto(e.target.value); }
+}
+async function elegirLugar(i) {
+  var f = BM.l[i]; if (!f) return;
+  var n = UI.sel, p = f.properties, q = ($('busca-mapa') || {}).value || '';
+  var calle = p.street || (p.type === 'street' ? p.name : '') || '', num = p.housenumber || ((q.match(/\b(\d{1,5})\b/) || [])[1] || '');
+  var pos = [f.geometry.coordinates[1], f.geometry.coordinates[0]], loc = p.city || p.district || p.locality || '';
+  cerrarBuscaMapa();
+  /* Si OpenStreetMap no tiene esa altura exacta, se busca la calle con el número para acercar el pin */
+  if (calle && num && !p.housenumber) { try { var g = await geocodificar({ dir: calle + ' ' + num, loc: loc, partido: p.county || '' }); if (g) pos = g; } catch (e) {} }
+  ponerLugar(n, pos, calle ? titulo(calle) + (num ? ' ' + num : '') : '', loc, p.county || '');
+}
+async function buscarTexto(q) {
+  if (!q.trim()) return;
+  var n = UI.sel;
+  try {
+    var espera = 1100 - (Date.now() - _ultGeo); if (espera > 0) await new Promise(function (r) { setTimeout(r, espera); });
+    _ultGeo = Date.now();
+    var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&countrycodes=ar&accept-language=es&q=' + encodeURIComponent(q + ', Buenos Aires'));
+    var d = (await r.json())[0];
+    if (!d) return aviso('No encontré esa dirección', true);
+    var a = d.address || {};
+    ponerLugar(n, [+d.lat, +d.lon], a.road ? titulo(a.road) + (a.house_number ? ' ' + a.house_number : '') : '', a.town || a.city || a.village || a.suburb || '', a.county || a.state_district || '');
+  } catch (e) { aviso('No se pudo buscar (¿sin señal?)', true); }
+}
+function ponerLugar(n, pos, dir, loc, partido) {
+  if (UI.sel !== n || !MAPA) return;
+  guardarPunto(n, pos[0], pos[1], 'manual'); ponerPin(n, pos[0], pos[1]); MAPA.setView(pos, 18);
+  if (dir) editar2(n, 'dir', dir);
+  if (loc) editar2(n, 'loc', separarLoc(loc).loc);
+  var par = partido ? partidoCanon(partido) : separarLoc(loc).partido;
+  if (par) editar2(n, 'partido', par);
+  cambiarAv(n, { datos: { sin_resultado: false } });
+  var i = $('dir'); if (i) i.value = cliente(n).dir || '';
+  ['loc', 'partido'].forEach(function (k) { var e = document.querySelector('.ficha [data-k="' + k + '"]'); if (e) e.value = cliente(n)[k] || ''; });
+  var u = document.querySelector('.t-mapa a.btn'); if (u) u.href = urlGoogle(cliente(n));
+  aviso('Dirección: ' + (cliente(n).dir || '—'));
+}
 /* Nominatim (OpenStreetMap): una búsqueda por segundo como máximo */
 var _ultGeo = 0;
 async function geocodificar(c) {
+  var q0 = [c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', '), conNum = /\d/.test(c.dir || ''), calleSola = null;
+  try {
+    var rp = await fetch('https://photon.komoot.io/api/?limit=1&lat=-34.8&lon=-58.3&bbox=-59.6,-35.4,-57.6,-34.2&q=' + encodeURIComponent(q0));
+    var f = ((await rp.json()).features || [])[0];
+    if (f && f.properties.countrycode === 'AR') {
+      var pos = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
+      if (f.properties.housenumber || !conNum) return pos;
+      calleSola = pos;   // encontró la calle pero no la altura: se prueba con Nominatim
+    }
+  } catch (e) {}
   var espera = 1100 - (Date.now() - _ultGeo); if (espera > 0) await new Promise(function (r) { setTimeout(r, espera); });
   _ultGeo = Date.now();
   var q = [c.dir, c.loc, c.partido !== c.loc ? c.partido : '', 'Buenos Aires', 'Argentina'].filter(Boolean).join(', ');
   var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=' + encodeURIComponent(q));
   var d = await r.json();
-  return d && d[0] ? [+d[0].lat, +d[0].lon] : null;
+  return d && d[0] ? [+d[0].lat, +d[0].lon] : calleSola;
 }
 async function buscarDir(n, solo) {
   var c = cliente(n);
@@ -772,7 +995,7 @@ async function buscarDir(n, solo) {
   try {
     var p = await geocodificar(c);
     if (UI.sel !== n || !MAPA) { if (p) guardarPunto(n, p[0], p[1], 'auto'); return; }
-    if (!p) { cambiarAv(n, { datos: { sin_resultado: true } }); if (!solo) aviso('No se encontró esa dirección: tocá el mapa donde está', true); return; }
+    if (!p) { if (cliente(n).lat == null) { cambiarAv(n, { datos: { sin_resultado: true } }); centrarEnLoc(n); } else cambiarAv(n, { datos: { dir_buscada: cliente(n).dir } }); if (!solo) aviso('No se encontró esa dirección: tocá el mapa donde está', true); return; }
     guardarPunto(n, p[0], p[1], 'auto'); ponerPin(n, p[0], p[1]); MAPA.setView(p, 17);
   } catch (e) { if (!solo) aviso('No se pudo buscar (¿sin señal?)', true); }
 }
@@ -815,7 +1038,7 @@ function desvincular(id, n) {
 }
 
 /* Remitos sin cliente: agrupados por el cliente al que se proponen vincular */
-var MOTIVOS = { sin_ventas: 'No vendió', cerrado: 'Estaba cerrado', retiro_exhibidor: 'Retiró el exhibidor', realizada: 'Visita', migracion: 'Sin venta' };
+var MOTIVOS = { sin_ventas: 'No vendió', cerrado: 'Estaba cerrado', retiro_exhibidor: 'Retiró el exhibidor', realizada: 'Visita' };
 /* Los de $0 son visitas (cerrado, no vendió…): se muestra eso en vez de "$ 0" */
 function totalRemito(r) { return +r.total ? plata(r.total) : '<span class="visita">' + (MOTIVOS[r.motivo] || 'Sin cobro') + '</span>'; }
 function propuesta(r, porNombre) {
@@ -865,21 +1088,11 @@ function pintarSueltos() {
 }
 function vincularGrupo(n, ids) { ids.forEach(function (id) { agregarA(n, id); }); indexar(); pintar(); aviso(ids.length + ' remitos vinculados a ' + cliente(n).local); }
 function irFicha(n) { UI.pest = 'clientes'; UI.filtro = 'todos'; abrir(n); }
-/* Ver el remito como la imagen que manda la gestión */
+/* Ver el remito tal cual lo armaba la gestión (remito.js) */
 function verRemito(id) {
   var r = D.remitos.find(function (x) { return x.id === id; }); if (!r) return;
-  var prods = json(r.productos) || [], pp = partes(r).filter(function (p) { return p.monto > 0; }), d = deuda(r);
-  var th = 'style="text-align:right;padding:6px 0;font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:#9c8b88;border-bottom:1px solid #ede8e8"';
-  var html = '<div class="rem-img">' +
-    '<div class="ri-cab"><div><div class="ri-marca">Intencional</div><div class="ri-et">Esmaltes · Cremas · Belleza</div></div><div style="text-align:right"><div class="ri-et">Fecha</div><b>' + esc(fechaCorta(r.fecha || r.created_at)) + '</b></div></div>' +
-    '<div class="ri-cli"><div class="ri-et">Cliente</div><b>' + esc(r.cliente_nombre || '(sin nombre)') + '</b><div>' + [r.cliente_dir, r.cliente_loc, r.cliente_tel].filter(Boolean).map(esc).join(' · ') + '</div></div>' +
-    (Array.isArray(prods) && prods.length ? '<table><thead><tr><th ' + th.replace('right', 'left') + '>Producto</th><th ' + th + '>Cant</th><th ' + th + '>Precio</th><th ' + th + '>Subtotal</th></tr></thead><tbody>' +
-      prods.map(function (p) { return '<tr><td>' + esc(p.prod) + '</td><td class="n">' + (+p.cant || 0) + '</td><td class="n">' + plata(+p.precio || 0) + '</td><td class="n"><b>' + plata((+p.cant || 0) * (+p.precio || 0)) + '</b></td></tr>'; }).join('') + '</tbody></table>' : '') +
-    (MOTIVOS[r.motivo] && r.motivo !== 'realizada' ? '<div class="ri-caja"><b>' + MOTIVOS[r.motivo] + '</b></div>' : '') +
-    (+r.cobrado_deuda > 0 ? '<div class="ri-caja ok">Incluye ' + plata(r.cobrado_deuda) + ' de deuda anterior</div>' : '') +
-    (r.notas ? '<div class="ri-caja"><b>Notas:</b> ' + esc(r.notas) + '</div>' : '') +
-    '<div class="ri-pago">' + (pp.length ? pp.map(function (p) { return esc(p.tipo) + ' ' + plata(p.monto); }).join(' + ') : '') + (d ? ' · <b style="color:var(--warn)">debe ' + plata(d) + '</b>' : '') + (r.saldado ? ' · deuda saldada' + (r.saldado_fecha ? ' el ' + esc(fechaCorta(r.saldado_fecha)) : '') : '') + '</div>' +
-    '<div class="ri-total"><span class="ri-et">Total</span><b>' + plata(+r.total || 0) + '</b></div></div>';
+  var html = '<div class="rem-img">' + remitoParaImagen(r) +
+    (r.saldado ? '<div class="ri-caja ok">Deuda saldada' + (r.saldado_fecha ? ' el ' + esc(fechaCorta(r.saldado_fecha)) : '') + '</div>' : '') + '</div>';
   var m = document.createElement('div'); m.className = 'sv-fondo';
   m.innerHTML = '<div class="sv-caja rem-caja"><div class="sv-cab"><b>Remito</b><button class="btn chico" onclick="this.closest(\'.sv-fondo\').remove()">Cerrar</button></div>' + html + '</div>';
   m.onclick = function (e) { if (e.target === m) m.remove(); };

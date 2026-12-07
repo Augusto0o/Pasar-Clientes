@@ -148,7 +148,7 @@ input, select, textarea { font: inherit; font-size: 16px; }
 @media (max-width: 600px) { .remito { flex-wrap: wrap; } .remito .d { flex-basis: calc(100% - 80px); } }
 /* Remito como imagen */
 .rem-caja { height: auto; max-height: 90vh; width: min(520px, 100%); }
-.rem-img { overflow: auto; padding: 22px; font-size: 13px; color: #1e1a1a; }
+.rem-img { overflow: auto; padding: 0 0 16px; font-size: 13px; color: #1e1a1a; }
 .ri-cab { display: flex; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid #ede8e8; }
 .ri-marca { font-family: Georgia, serif; font-size: 20px; font-weight: 600; }
 .ri-et { font-size: 9px; letter-spacing: 1.4px; text-transform: uppercase; color: #9c8b88; }
@@ -175,3 +175,47 @@ input, select, textarea { font: inherit; font-size: 16px; }
 .tels .tel small { color: var(--gris); }
 .tels .tel .btn { margin: 3px 4px 0 0; }
 .tels .marca { font-size: 11px; font-weight: 600; color: #fff; background: var(--rosa); border-radius: 8px; padding: 1px 7px; white-space: nowrap; }
+
+/* PC: la ficha a la izquierda y el mapa al costado, sin tener que bajar */
+@media (min-width: 1100px) {
+  .dos { grid-template-columns: 300px 1fr; }
+  .acciones { left: 300px; }
+  .ficha { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; align-items: start; }
+  .ficha > * { grid-column: 1; }
+  .ficha > .t-mapa { grid-column: 2; grid-row: 1 / span 30; position: sticky; top: 12px; margin-bottom: 0; }
+  .t-mapa .mapa { height: calc(100vh - 54px - 375px); min-height: 280px; }
+  .dias { gap: 4px; flex-wrap: nowrap; }
+  .dias .btn.chico { padding: 5px 7px; }
+  .ficha h2 { font-size: 15px; }
+  .ficha .tarjeta { padding: 12px 14px; }
+  .ficha .campo { margin-bottom: 8px; }
+  .ficha .campo input, .ficha .campo select { padding: 7px 10px; }
+  .horas { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+  .horas > span:first-child { flex-basis: 100%; }
+  .horas .franja { margin-bottom: 6px; }
+  .fila-exh > :first-child { flex: 0 0 110px; }
+}
+
+/* Buscador de direcciones arriba del mapa */
+.busca-mapa { position: relative; margin: 6px 0 8px; }
+.busca-mapa input { width: 100%; padding: 9px 11px; border: 1px solid var(--borde); border-radius: 9px; background: #fff; font-size: 15px; }
+.busca-mapa .sugs { z-index: 1400; }
+.sugs button.on { background: var(--rosa-suave); }
+
+/* Botón de fachada pegado al pin */
+.pop-fachada .leaflet-popup-content-wrapper { padding: 0; border-radius: 10px; }
+.pop-fachada .leaflet-popup-content { margin: 4px; line-height: 1; }
+.pop-fachada .btn { white-space: nowrap; }
+
+/* Google Maps dentro de la página */
+.g-caja { width: min(1100px, 100%); height: min(820px, 92vh); }
+.g-cab { gap: 8px; }
+.g-cab b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 25%; }
+.g-busca { flex: 1; min-width: 0; position: relative; }
+.g-busca input { width: 100%; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 9px; font-size: 15px; }
+.g-busca .sugs { z-index: 3100; }
+.g-caja iframe { flex: 1; border: 0; width: 100%; min-height: 0; }
+.g-pie { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--borde); font-size: 14px; flex-wrap: wrap; }
+@media (max-width: 860px) { .g-cab b { display: none; } .g-pie .btn { width: 100%; } }
+.g-bots { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 860px) { .g-bots { width: 100%; } .g-bots .btn { flex: 1; } }
