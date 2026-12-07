@@ -146,15 +146,15 @@ setInterval(sincronizar, 60000);
 function rutaDe(c) { return json(c.ruta) || {}; }
 function cliente(num) {
   var c = IDX.porNum[num]; if (!c) return null;
-  var d = av(num).datos || {}, r = rutaDe(c);
+  var d = av(num).datos || {}, r = rutaDe(c), sl = separarLoc(d.loc != null ? d.loc : c.loc);
   return {
     num: c.num, num_str: provisorio(c.num), cod_viejo: c.num_str || '', fecha: c.fecha, created_at: c.created_at,
     local: nombreLocal(d.local != null ? d.local : c.local), duenio: titulo(d.duenio != null ? d.duenio : c.duenio),
-    rubro: rubroCanon(d.rubro != null ? d.rubro : c.rubro), dir: titulo(d.dir != null ? d.dir : c.dir), loc: titulo(d.loc != null ? d.loc : c.loc),
+    rubro: d.rubro != null ? rubroCanon(d.rubro) : (rubroCanon(c.rubro) || rubroDelNombre(d.local != null ? d.local : c.local)), dir: titulo(d.dir != null ? d.dir : c.dir), loc: sl.loc, partido: d.partido != null ? partidoCanon(d.partido) : sl.partido,
     tel: d.tel != null ? d.tel : c.tel, tel2: d.tel2 != null ? d.tel2 : c.tel2,
     horarios: Array.isArray(d.horarios) ? d.horarios : (Array.isArray(r.horarios) ? r.horarios : []), ruta_notas: d.ruta_notas != null ? d.ruta_notas : (r.notas || ''),
     exhibidores: d.exhibidores != null ? d.exhibidores : c.exhibidores, activo: c.activo !== false,
-    avisar_antes: c.avisar_antes, aviso_aumento: c.aviso_aumento, aviso_aumento_fecha: c.aviso_aumento_fecha,
+    avisar_antes: d.avisar_antes != null ? +d.avisar_antes : (+c.avisar_antes || 0), cierra: Array.isArray(d.cierra) ? d.cierra : (Array.isArray(r.cierra) ? r.cierra : []), aviso_aumento: c.aviso_aumento, aviso_aumento_fecha: c.aviso_aumento_fecha,
     lat: d.lat, lng: d.lng, punto: d.punto, grupo: titulo(d.grupo || '') || ''
   };
 }
@@ -183,8 +183,10 @@ function problemas(num) {
   var c = cliente(num), p = [];
   if (!norm(c.local)) p.push('No tiene nombre');
   if (!norm(c.dir)) p.push('No tiene dirección');
+  if (!c.partido) p.push('No tiene partido');
   if (!String(c.tel || '').replace(/\D/g, '')) p.push('No tiene teléfono');
   if (c.lat == null) p.push('No tiene punto en el mapa');
+  var tl = telefonos(num); if (tl.ultimo && !tl.ultimo.ficha) p.push('En el último remito usó otro teléfono: ' + tl.ultimo.tel);
   var dup = IDX.dups[num]; if (dup) p.push('Puede estar repetido con ' + dup.map(function (n) { return provisorio(n) + ' ' + cliente(n).local; }).join(', '));
   var pos = posibles(num).length; if (pos) p.push(pos + (pos === 1 ? ' remito sin cliente parece' : ' remitos sin cliente parecen') + ' de este cliente');
   var raros = remitosDe(num).filter(function (r) { return parecidoCli(r.cliente_nombre, num) < .5; }).length;
@@ -287,7 +289,7 @@ function visibles() {
     var e = av(n).estado, c = cliente(n);
     if (UI.filtro === 'problemas') { if (e !== 'pendiente' || !problemas(n).length) return false; }
     else if (UI.filtro !== 'todos' && e !== UI.filtro) return false;
-    if (b) { var txt = norm([c.local, c.dir, c.loc, c.num_str, c.cod_viejo, c.tel, c.duenio, c.grupo].join(' ')); if (txt.indexOf(b) === -1) return false; }
+    if (b) { var txt = norm([c.local, c.dir, c.loc, c.partido, c.num_str, c.cod_viejo, c.tel, c.duenio, c.grupo].join(' ')); if (txt.indexOf(b) === -1) return false; }
     return true;
   });
 }
@@ -319,7 +321,7 @@ function pintarLista(lista) {
     var c = cliente(n), e = av(n).estado, pr = e === 'pendiente' ? problemas(n) : [];
     return '<button class="item' + (UI.sel === n ? ' sel' : '') + '" onclick="abrir(' + n + ')">' +
       '<div class="l1"><span class="punto ' + e + '"></span>' + esc(c.local || '(sin nombre)') + ' <span class="cod">' + esc(c.num_str) + '</span></div>' +
-      '<div class="l2">' + (c.grupo ? esc(c.grupo) + ' · ' : '') + esc([c.dir, c.loc].filter(Boolean).join(', ') || 'Sin dirección') + '</div>' +
+      '<div class="l2">' + (c.grupo ? esc(c.grupo) + ' · ' : '') + esc([c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', ') || 'Sin dirección') + '</div>' +
       (pr.length ? '<div class="marcas">' + pr.slice(0, 3).map(function (p) { return '<span class="m">' + esc(p) + '</span>'; }).join('') + '</div>' : '') +
       '</button>';
   }).join('') + (lista.length > tope ? '<div class="vacio">Y ' + (lista.length - tope) + ' más: buscá para encontrarlos.</div>' : '')
@@ -353,6 +355,7 @@ function pintarFicha() {
       ' &nbsp;<span class="estado ' + a.estado + '">' + { pendiente: 'Por revisar', aprobado: 'Aprobado', revisar: 'A revisar', baja: 'De baja' }[a.estado] + '</span>' +
       (c.activo ? '' : ' <span class="estado">Inactivo en la gestión</span>') + '</div>' +
     (pr.length ? '<div class="problemas"><b>Para mirar:</b><ul>' + pr.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></div>' : '') +
+    anotacionesHTML(c, rem) +
     '<div class="tarjeta"><h2>Datos</h2>' +
       '<div class="fila">' + lista('rubro', 'Rubro', opcionesRubro()) + campo('duenio', 'Dueño/a') + '</div>' +
       campo('local', 'Nombre del local') + botonRubro(c) +
@@ -360,10 +363,10 @@ function pintarFicha() {
         '<div class="con-boton"><input id="dir" value="' + esc(c.dir) + '"' + (UI.dirMano ? '' : ' readonly class="solo-lectura"') + ' onchange="editar(\'dir\',this.value)">' +
         '<button class="btn chico" id="btn-mano" onclick="dirMano()">' + (UI.dirMano ? 'Listo' : 'Poner a mano') + '</button>' +
         '<button class="btn chico" id="btn-pin" onclick="dirDelPinYa()"' + (UI.dirMano ? '' : ' hidden') + '>Usar la del pin</button></div></label>' +
-      auto('loc', 'Localidad', opciones('loc')) +
+      '<div class="fila">' + auto('loc', 'Localidad', opciones('loc')) + auto('partido', 'Partido', opciones('partido')) + '</div>' +
       grupoHTML(n) +
-      horariosHTML(c) +
-      '<div class="fila">' + campo('tel', 'Teléfono', 'tel') + campo('tel2', 'Otro teléfono', 'tel') + '</div>' +
+      horariosHTML(c) + cierraHTML(c) + avisarHTML(c) +
+      '<div class="fila">' + campo('tel', 'Teléfono', 'tel') + campo('tel2', 'Otro teléfono', 'tel') + '</div>' + telefonosHTML(n) +
       '<div class="fila">' + lista('exhibidores', 'Exhibidores', ['0', '1', '2', '3', '4']) + '<span></span></div>' +
       campo('ruta_notas', 'Notas de la ruta') +
     '</div>' +
@@ -397,7 +400,8 @@ function filaRemito(r, n, posible) {
   return '<div class="remito"><span class="f">' + fechaCorta(r.fecha || r.created_at) + '</span>' +
     '<span class="d">' + (mot || (u + ' u.')) + ' · ' + esc(partes(r).filter(function (p) { return p.monto > 0; }).map(function (p) { return p.tipo; }).join(' + ') || '—') +
       '<small>' + (otroNombre || posible ? 'A nombre de “' + esc(r.cliente_nombre) + '”' : '') + (r.notas ? ' ' + esc(r.notas) : '') + '</small></span>' +
-    '<span class="t">' + plata(r.total) + (d ? '<span class="deuda">debe ' + plata(d) + '</span>' : '') + '</span>' +
+    '<span class="t">' + totalRemito(r) + (d ? '<span class="deuda">debe ' + plata(d) + '</span>' : '') + '</span>' +
+    '<button class="btn chico" onclick="verRemito(' + r.id + ')">Ver</button>' +
     (posible ? '<button class="btn chico" onclick="vincular(' + r.id + ',' + n + ')">Es de acá</button>'
       : otroNombre ? '<button class="btn chico" onclick="desvincular(' + r.id + ',' + n + ')">No es de acá</button>' : '') +
     '</div>';
@@ -437,7 +441,7 @@ function textoPunto(c) {
 }
 function urlGoogle(c) {
   if (c.lat != null) return 'https://www.google.com/maps/search/?api=1&query=' + c.lat + ',' + c.lng;
-  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([c.dir, c.loc, 'Buenos Aires'].filter(Boolean).join(', '));
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([c.dir, c.loc, c.partido, 'Buenos Aires'].filter(Boolean).join(', '));
 }
 /* Acepta "-34.81, -58.27", links de Google Maps (@lat,lng · q=lat,lng · !3dlat!4dlng) */
 function leerCoords(t) {
@@ -484,11 +488,21 @@ function titulo(s) {
 /* Rubros bien escritos (con tilde) */
 var RUBROS = ['Perfumería', 'Peluquería', 'Kiosco', 'Farmacia', 'Librería', 'Mercería', 'Almacén', 'Barbería', 'Estética',
   'Centro de Estética', 'Manicuría', 'Uñas', 'Bazar', 'Regalería', 'Lencería', 'Despensa', 'Polirrubro', 'Autoservicio',
-  'Supermercado', 'Minimercado', 'Drugstore', 'Cosmética', 'Maquillaje', 'Bijouterie', 'Juguetería', 'Ferretería', 'Óptica', 'Spa',
+  'Supermercado', 'Minimercado', 'Drugstore', 'Artículos de Limpieza', 'Artículos Sueltos', 'Limpieza', 'Química', 'Pañalera', 'Restaurante', 'Cosmética', 'Maquillaje', 'Bijouterie', 'Juguetería', 'Ferretería', 'Óptica', 'Spa',
   'Salón de Belleza', 'Veterinaria', 'Dietética', 'Papelería', 'Zapatería', 'Indumentaria', 'Tienda', 'Feria', 'Cotillón', 'Multirrubro'];
+var ALIAS_RUBRO = { 'panaleria': 'panalera', 'polirubro': 'polirrubro', 'multirubro': 'multirrubro', 'kiosko': 'kiosco', 'quiosco': 'kiosco', 'maxikiosco': 'kiosco', 'maxi kiosco': 'kiosco', 'super': 'supermercado', 'supermerdado': 'supermercado', 'minimarket': 'minimercado', 'libreria': 'libreria', 'perfumeria': 'perfumeria' };
+/* Si el nombre empieza con un rubro ("Perfumería Nina", "kiosko el sol") devuelve ese rubro */
+function rubroDelNombre(nombre) {
+  var n0 = norm(nombre); if (!n0) return '';
+  var r = RUBROS.slice().sort(function (a, b) { return b.length - a.length; }).find(function (x) { var nx = norm(x); return n0 === nx || n0.indexOf(nx + ' ') === 0; });
+  if (r) return r;
+  var al = Object.keys(ALIAS_RUBRO).sort(function (a, b) { return b.length - a.length; }).find(function (a) { return n0 === a || n0.indexOf(a + ' ') === 0; });
+  return al ? rubroCanon(ALIAS_RUBRO[al]) : '';
+}
 function rubroCanon(s) {
   if (s == null || !String(s).trim()) return s;
-  var n0 = norm(s), r = RUBROS.find(function (x) { return norm(x) === n0; });
+  var n0 = norm(s); n0 = ALIAS_RUBRO[n0] || n0;
+  var r = RUBROS.find(function (x) { return norm(x) === n0; });
   return r || titulo(s);
 }
 /* Nombre: mayúsculas prolijas y, si arranca con un rubro, el rubro bien escrito */
@@ -557,6 +571,25 @@ function guardarFranjas(f) {
 function cambiarHora(i, j, v) { var f = franjas(cliente(UI.sel)); if (!f[i]) return; f[i][j] = aHora(v); guardarFranjas(f); }
 function conTarde() { var f = franjas(cliente(UI.sel)); f[1] = ['16:00', '20:00']; guardarFranjas(f); pintarFicha(); }
 function sinTarde() { var f = franjas(cliente(UI.sel)).slice(0, 1); guardarFranjas(f); pintarFicha(); }
+/* Días que no abre: se guardan como número de día (0 domingo … 6 sábado) en ruta.cierra */
+var DIAS = [[1, 'Lun'], [2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [0, 'Dom']];
+function cierraHTML(c) {
+  return '<div class="campo"><span>Días que está cerrado <small>· tocá los días que no abre</small></span><div class="dias">' +
+    DIAS.map(function (d) { var on = c.cierra.indexOf(d[0]) !== -1; return '<button class="btn chico' + (on ? ' on' : '') + '" onclick="cambiarDia(' + d[0] + ')">' + d[1] + '</button>'; }).join('') +
+    '</div></div>';
+}
+function cambiarDia(d) {
+  var l = cliente(UI.sel).cierra.slice(), i = l.indexOf(d);
+  if (i === -1) l.push(d); else l.splice(i, 1);
+  cambiarAv(UI.sel, { datos: { cierra: l } }); pintarFicha();
+}
+/* Avisar antes de ir: días de anticipación (0 = no hace falta). Es el mismo campo que usa la gestión nueva */
+function avisarHTML(c) {
+  var v = +c.avisar_antes || 0, ops = [[0, 'No hace falta'], [1, '1 día antes'], [2, '2 días antes'], [3, '3 días antes'], [7, 'Una semana antes']];
+  if (!ops.some(function (o) { return o[0] === v; })) ops.push([v, v + ' días antes']);
+  return '<label class="campo"><span>Avisarle antes de ir</span><select onchange="cambiarAv(UI.sel,{datos:{avisar_antes:+this.value}});pintarLista()">' +
+    ops.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
+}
 /* Dirección: sale del pin; "Poner a mano" la deja escribir sin mover el pin */
 function dirMano() {
   UI.dirMano = !UI.dirMano;
@@ -577,9 +610,13 @@ async function dirDelPin(n, lat, lng) {
     var c = cliente(n), numViejo = (String(c.dir || '').match(/\d+\s*$/) || [''])[0].trim();
     var dir = titulo(a.road) + (a.house_number ? ' ' + a.house_number : numViejo ? ' ' + numViejo : '');
     editar2(n, 'dir', dir);
-    var loc = a.town || a.city || a.village || a.suburb;
-    if (loc && !c.loc) editar2(n, 'loc', titulo(String(loc).replace(/^Partido de /i, '')));
-    if (UI.sel === n) { var i = $('dir'); if (i) i.value = cliente(n).dir; var li = document.querySelector('.ficha [data-k="loc"]'); if (li) li.value = cliente(n).loc || ''; }
+    var loc = a.town || a.city || a.village || a.suburb, par = a.county || a.state_district;
+    if (loc && !c.loc) editar2(n, 'loc', separarLoc(loc).loc);
+    if (par && !cliente(n).partido) editar2(n, 'partido', partidoCanon(par));
+    if (UI.sel === n) {
+      var i = $('dir'); if (i) i.value = cliente(n).dir;
+      ['loc', 'partido'].forEach(function (k) { var e = document.querySelector('.ficha [data-k="' + k + '"]'); if (e) e.value = cliente(n)[k] || ''; });
+    }
     aviso('Dirección: ' + cliente(n).dir + (a.house_number ? '' : ' (revisá la altura)'));
   } catch (e) {}
 }
@@ -596,6 +633,50 @@ function dirDelPinYa() {
 }
 /* ── Grupo de sucursales ── */
 function telNorm(t) { var d = String(t || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-8) : ''; }
+/* Todos los teléfonos del cliente: los de la ficha y los que aparecen en sus remitos */
+function telefonos(n) {
+  var c = cliente(n), por = {}, l = [], ultimo = null;
+  function sumar(t, ficha, r) {
+    var k = telNorm(t); if (!k) return null;
+    if (!por[k]) { por[k] = { tel: String(t).trim(), ficha: false, remitos: 0, ultFecha: '' }; l.push(por[k]); }
+    var e = por[k];
+    if (ficha) e.ficha = true;
+    if (r) { e.remitos++; var f = iso(r.fecha) || ''; if (f > e.ultFecha) e.ultFecha = f; }
+    return e;
+  }
+  sumar(c.tel, true); sumar(c.tel2, true);
+  var rem = remitosDe(n).sort(function (x, y) { return (iso(y.fecha) || '').localeCompare(iso(x.fecha) || '') || y.id - x.id; });
+  rem.forEach(function (r) { var e = sumar(r.cliente_tel, false, r); if (e && !ultimo) { ultimo = e; e.ultRemito = r; } });
+  return { l: l, ultimo: ultimo, hayRemitos: rem.some(function (r) { return telNorm(r.cliente_tel); }) };
+}
+function telefonosHTML(n) {
+  var t = telefonos(n);
+  if (!t.hayRemitos) return '';
+  return '<div class="tels"><span>Teléfonos que tiene (ficha y remitos)</span>' + t.l.map(function (e) {
+    var q = [];
+    if (e.ficha) q.push('en la ficha');
+    if (e.remitos) q.push('en ' + e.remitos + ' remito' + (e.remitos > 1 ? 's' : '') + ' (último ' + fechaCorta(e.ultFecha) + ')');
+    return '<div class="tel' + (e === t.ultimo ? ' ult' : '') + '"><b>' + esc(e.tel) + '</b> <small>' + q.join(' · ') + '</small>' +
+      (e === t.ultimo ? ' <span class="marca">Usado en el último remito</span>' : '') +
+      (!e.ficha ? ' <button class="btn chico" onclick="usarTel(\'tel\',\'' + esc(e.tel).replace(/'/g, '') + '\')">Poner como teléfono</button>' +
+        '<button class="btn chico" onclick="usarTel(\'tel2\',\'' + esc(e.tel).replace(/'/g, '') + '\')">Como otro teléfono</button>' : '') + '</div>';
+  }).join('') + '</div>';
+}
+function usarTel(k, v) {
+  var c = cliente(UI.sel), o = {}; o[k] = v;
+  /* si pisa el principal, el que estaba pasa a "otro teléfono" para no perderlo */
+  if (k === 'tel' && telNorm(c.tel) && !telNorm(c.tel2)) o.tel2 = c.tel;
+  cambiarAv(UI.sel, { datos: o }); pintarFicha(); pintarLista(); aviso('Teléfono actualizado');
+}
+/* Anotaciones que ya tenía: notas de la ficha (ruta) y notas de sus remitos */
+function anotacionesHTML(c, rem) {
+  var l = rem.filter(function (r) { return r.notas && String(r.notas).trim() && norm(r.notas) !== 'cargado rapido'; });
+  var nf = String(c.ruta_notas || '').trim();
+  if (!nf && !l.length) return '';
+  return '<div class="anot"><b>Anotaciones que tenía</b><ul>' +
+    (nf ? '<li><span>Ficha</span>' + esc(nf) + '</li>' : '') +
+    l.map(function (r) { return '<li><span>Remito ' + fechaCorta(r.fecha || r.created_at) + '</span>' + esc(r.notas) + '</li>'; }).join('') + '</ul></div>';
+}
 function miembros(g, sin) { return g ? IDX.orden.filter(function (x) { return x !== sin && norm(cliente(x).grupo) === norm(g); }) : []; }
 /* Posibles sucursales: mismo teléfono o mismo nombre, en otra dirección */
 function posiblesSucursales(n) {
@@ -661,6 +742,8 @@ function buscarSucursal(n) {
 function opciones(k) {
   var set = {};
   IDX.orden.forEach(function (n) { var v = cliente(n)[k]; if (v != null && String(v).trim()) set[String(v).trim()] = 1; });
+  if (k === 'partido') PARTIDOS.forEach(function (p) { set[p] = 1; });
+  if (k === 'loc') LOCALIDADES.forEach(function (x) { set[x.split('|')[0]] = 1; });
   var l = Object.keys(set);
   return k === 'hoja' ? l.sort(function (a, b) { return (+a || 9999) - (+b || 9999); }) : l.sort(function (a, b) { return a.localeCompare(b, 'es'); });
 }
@@ -678,7 +761,7 @@ var _ultGeo = 0;
 async function geocodificar(c) {
   var espera = 1100 - (Date.now() - _ultGeo); if (espera > 0) await new Promise(function (r) { setTimeout(r, espera); });
   _ultGeo = Date.now();
-  var q = [c.dir, c.loc, 'Buenos Aires', 'Argentina'].filter(Boolean).join(', ');
+  var q = [c.dir, c.loc, c.partido !== c.loc ? c.partido : '', 'Buenos Aires', 'Argentina'].filter(Boolean).join(', ');
   var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ar&q=' + encodeURIComponent(q));
   var d = await r.json();
   return d && d[0] ? [+d[0].lat, +d[0].lon] : null;
@@ -695,15 +778,19 @@ async function buscarDir(n, solo) {
 }
 function editar(k, v) {
   var o = {}; o[k] = k === 'exhibidores' ? (+v || 0) : v.trim();
-  if (k === 'local') o[k] = nombreLocal(o[k]);
+  if (k === 'local') { o[k] = nombreLocal(o[k]); var rd = rubroDelNombre(o[k]); if (rd && rd !== cliente(UI.sel).rubro) { o.rubro = rd; var tomo = true; } }
   else if (k === 'rubro') o[k] = rubroCanon(o[k]);
-  else if (k === 'loc' || k === 'dir' || k === 'duenio' || k === 'grupo') o[k] = titulo(o[k]);
+  else if (k === 'loc') { var sp = separarLoc(o[k]); o[k] = sp.loc; if (sp.partido && !(av(UI.sel).datos || {}).partido) o.partido = sp.partido; }
+  else if (k === 'partido') o[k] = partidoCanon(o[k]);
+  else if (k === 'dir' || k === 'duenio' || k === 'grupo') o[k] = titulo(o[k]);
   cambiarAv(UI.sel, { datos: o });
   var inp = document.querySelector('.ficha [data-k="' + k + '"]') || (k === 'dir' ? $('dir') : null);
   if (inp && typeof o[k] === 'string' && inp.value !== o[k]) inp.value = o[k];
   if (k === 'rubro' || k === 'local') { var br = $('boton-rubro'); if (br) br.outerHTML = botonRubro(cliente(UI.sel)); }
   if (k === 'local') { var h1 = document.querySelector('.ficha h1'); if (h1) h1.textContent = o[k] || '(sin nombre)'; }
-  if (k === 'dir' || k === 'loc') cambiarAv(UI.sel, { datos: { sin_resultado: false } });
+  if (k === 'dir' || k === 'loc' || k === 'partido') cambiarAv(UI.sel, { datos: { sin_resultado: false } });
+  if (k === 'loc') { var pe = document.querySelector('.ficha [data-k="partido"]'); if (pe) pe.value = cliente(UI.sel).partido || ''; }
+  if (tomo) { pintarFicha(); aviso('Rubro: ' + o.rubro + ' (lo tomé del nombre)'); }
   pintarLista();
 }
 function marcar(n, estado) {
@@ -727,19 +814,94 @@ function desvincular(id, n) {
   indexar(); pintar(); aviso('Remito separado: queda en "Remitos sin cliente"');
 }
 
-/* Remitos sin cliente */
+/* Remitos sin cliente: agrupados por el cliente al que se proponen vincular */
+var MOTIVOS = { sin_ventas: 'No vendió', cerrado: 'Estaba cerrado', retiro_exhibidor: 'Retiró el exhibidor', realizada: 'Visita', migracion: 'Sin venta' };
+/* Los de $0 son visitas (cerrado, no vendió…): se muestra eso en vez de "$ 0" */
+function totalRemito(r) { return +r.total ? plata(r.total) : '<span class="visita">' + (MOTIVOS[r.motivo] || 'Sin cobro') + '</span>'; }
+function propuesta(r, porNombre) {
+  var l = porNombre[norm(r.cliente_nombre)];
+  if (l && l.length === 1) return { n: l[0], exacto: true };
+  var mejor = null, pm = .6;
+  IDX.orden.forEach(function (n) { var p = parecido(r.cliente_nombre, cliente(n).local); if (p >= pm) { pm = p; mejor = n; } });
+  return mejor != null ? { n: mejor, exacto: false } : null;
+}
 function pintarSueltos() {
   var l = D.remitos.filter(function (r) { return duenoRemito(r) == null; })
     .sort(function (a, b) { return (iso(b.fecha) || '').localeCompare(iso(a.fecha) || ''); });
-  $('app').innerHTML = '<div class="caja" style="max-width:760px"><div class="tarjeta"><h2>Remitos sin cliente · ' + l.length + '</h2>' +
-    '<p>No están vinculados a ningún cliente. Se pasan igual (no se pierde ninguno). Si sabés de quién es, buscá el cliente y vinculalo.</p>' +
-    (l.length ? l.slice(0, 400).map(function (r) {
-      var sug = IDX.orden.map(function (n) { return [n, parecido(r.cliente_nombre, cliente(n).local)]; }).filter(function (x) { return x[1] >= .6; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 2);
-      return '<div class="remito"><span class="f">' + fechaCorta(r.fecha || r.created_at) + '</span><span class="d">' + esc(r.cliente_nombre || '(sin nombre)') +
-        '<small>' + esc([r.cliente_dir, r.cliente_loc].filter(Boolean).join(', ')) + '</small></span><span class="t">' + plata(r.total) + '</span>' +
-        '<span>' + sug.map(function (s) { return '<button class="btn chico" title="Vincular" onclick="vincularSuelto(' + r.id + ',' + s[0] + ')">' + esc(cliente(s[0]).num_str || cliente(s[0]).local) + '</button>'; }).join(' ') +
-        ' <button class="btn chico" onclick="elegirCliente(' + r.id + ')">Otro…</button></span></div>';
-    }).join('') : '<div class="vacio">No queda ninguno.</div>') + '</div></div>';
+  var porNombre = {};
+  IDX.orden.forEach(function (n) { var k = norm(IDX.porNum[n].local); (porNombre[k] = porNombre[k] || []).push(n); });
+  var grupos = {}, orden = [], sin = [];
+  l.forEach(function (r) {
+    var p = IDX.vinculo[r.id] === null ? null : propuesta(r, porNombre);
+    if (!p) { sin.push(r); return; }
+    if (!grupos[p.n]) { grupos[p.n] = { n: p.n, exacto: p.exacto, l: [] }; orden.push(p.n); }
+    grupos[p.n].l.push(r); if (!p.exacto) grupos[p.n].exacto = false;
+  });
+  orden.sort(function (a, b) { return grupos[b].exacto - grupos[a].exacto || norm(cliente(a).local).localeCompare(norm(cliente(b).local)); });
+  var ceros = l.filter(function (r) { return !(+r.total); }).length;
+  function fila(r, n) {
+    return '<div class="remito"><span class="f">' + fechaCorta(r.fecha || r.created_at) + '</span><span class="d">' + esc(r.cliente_nombre || '(sin nombre)') +
+      '<small>' + esc([r.cliente_dir, r.cliente_loc].filter(Boolean).join(', ')) + '</small></span><span class="t">' + totalRemito(r) + '</span>' +
+      '<button class="btn chico" onclick="verRemito(' + r.id + ')">Ver</button>' +
+      (n != null ? '<button class="btn chico" onclick="vincularSuelto(' + r.id + ',' + n + ')">Es de acá</button>' : '') +
+      '<button class="btn chico" onclick="elegirCliente(' + r.id + ')">' + (n != null ? 'Es de otro…' : 'Elegir cliente…') + '</button></div>';
+  }
+  $('app').innerHTML = '<div class="caja" style="max-width:820px"><div class="tarjeta"><h2>Remitos sin cliente · ' + l.length + '</h2>' +
+    '<p>Se pasan igual (no se pierde ninguno). Están agrupados por el cliente al que parecen ser. Tocá <b>Ver</b> para ver el remito.</p>' +
+    (ceros ? '<p class="nota">Los ' + ceros + ' de $0 son visitas sin venta (estaba cerrado, no vendió, retiró el exhibidor): la página vieja los guardaba sin cliente. No cambian la deuda; conviene vincularlos igual para que quede la visita en la ficha.</p>' : '') +
+    (exactos().length ? '<p><button class="btn prim" onclick="vincularExactos()">Vincular los ' + exactos().length + ' que tienen exactamente el nombre de un solo cliente</button></p>' : '') +
+    '</div>' +
+    orden.map(function (n) {
+      var g = grupos[n], c = cliente(n);
+      return '<div class="tarjeta sug-cli"><div class="sug-cab"><div><b>' + esc(c.local) + '</b> <span class="num">' + esc(c.num_str) + '</span>' +
+        '<small>' + esc([c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', ')) + '</small>' +
+        '<small>' + (g.exacto ? 'Mismo nombre exacto' : 'Nombre parecido') + ' · ' + g.l.length + ' remito' + (g.l.length > 1 ? 's' : '') + ' para vincular</small></div>' +
+        '<div class="sug-bot"><button class="btn chico" onclick="irFicha(' + n + ')">Ver la ficha</button>' +
+        (g.l.length > 1 ? '<button class="btn chico prim" onclick="vincularGrupo(' + n + ',[' + g.l.map(function (r) { return r.id; }).join(',') + '])">Vincular los ' + g.l.length + '</button>' : '') + '</div></div>' +
+        g.l.map(function (r) { return fila(r, n); }).join('') + '</div>';
+    }).join('') +
+    (sin.length ? '<div class="tarjeta"><h2>Sin cliente parecido · ' + sin.length + '</h2><p>No encontré a quién pueden ser. Si sabés, elegí el cliente.</p>' + sin.slice(0, 400).map(function (r) { return fila(r, null); }).join('') + '</div>' : '') +
+    (l.length ? '' : '<div class="tarjeta"><div class="vacio">No queda ninguno.</div></div>') + '</div>';
+}
+function vincularGrupo(n, ids) { ids.forEach(function (id) { agregarA(n, id); }); indexar(); pintar(); aviso(ids.length + ' remitos vinculados a ' + cliente(n).local); }
+function irFicha(n) { UI.pest = 'clientes'; UI.filtro = 'todos'; abrir(n); }
+/* Ver el remito como la imagen que manda la gestión */
+function verRemito(id) {
+  var r = D.remitos.find(function (x) { return x.id === id; }); if (!r) return;
+  var prods = json(r.productos) || [], pp = partes(r).filter(function (p) { return p.monto > 0; }), d = deuda(r);
+  var th = 'style="text-align:right;padding:6px 0;font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:#9c8b88;border-bottom:1px solid #ede8e8"';
+  var html = '<div class="rem-img">' +
+    '<div class="ri-cab"><div><div class="ri-marca">Intencional</div><div class="ri-et">Esmaltes · Cremas · Belleza</div></div><div style="text-align:right"><div class="ri-et">Fecha</div><b>' + esc(fechaCorta(r.fecha || r.created_at)) + '</b></div></div>' +
+    '<div class="ri-cli"><div class="ri-et">Cliente</div><b>' + esc(r.cliente_nombre || '(sin nombre)') + '</b><div>' + [r.cliente_dir, r.cliente_loc, r.cliente_tel].filter(Boolean).map(esc).join(' · ') + '</div></div>' +
+    (Array.isArray(prods) && prods.length ? '<table><thead><tr><th ' + th.replace('right', 'left') + '>Producto</th><th ' + th + '>Cant</th><th ' + th + '>Precio</th><th ' + th + '>Subtotal</th></tr></thead><tbody>' +
+      prods.map(function (p) { return '<tr><td>' + esc(p.prod) + '</td><td class="n">' + (+p.cant || 0) + '</td><td class="n">' + plata(+p.precio || 0) + '</td><td class="n"><b>' + plata((+p.cant || 0) * (+p.precio || 0)) + '</b></td></tr>'; }).join('') + '</tbody></table>' : '') +
+    (MOTIVOS[r.motivo] && r.motivo !== 'realizada' ? '<div class="ri-caja"><b>' + MOTIVOS[r.motivo] + '</b></div>' : '') +
+    (+r.cobrado_deuda > 0 ? '<div class="ri-caja ok">Incluye ' + plata(r.cobrado_deuda) + ' de deuda anterior</div>' : '') +
+    (r.notas ? '<div class="ri-caja"><b>Notas:</b> ' + esc(r.notas) + '</div>' : '') +
+    '<div class="ri-pago">' + (pp.length ? pp.map(function (p) { return esc(p.tipo) + ' ' + plata(p.monto); }).join(' + ') : '') + (d ? ' · <b style="color:var(--warn)">debe ' + plata(d) + '</b>' : '') + (r.saldado ? ' · deuda saldada' + (r.saldado_fecha ? ' el ' + esc(fechaCorta(r.saldado_fecha)) : '') : '') + '</div>' +
+    '<div class="ri-total"><span class="ri-et">Total</span><b>' + plata(+r.total || 0) + '</b></div></div>';
+  var m = document.createElement('div'); m.className = 'sv-fondo';
+  m.innerHTML = '<div class="sv-caja rem-caja"><div class="sv-cab"><b>Remito</b><button class="btn chico" onclick="this.closest(\'.sv-fondo\').remove()">Cerrar</button></div>' + html + '</div>';
+  m.onclick = function (e) { if (e.target === m) m.remove(); };
+  document.body.appendChild(m);
+}
+/* Remitos sin cliente cuyo nombre coincide exacto con UN solo cliente */
+function exactos() {
+  var porNombre = {};
+  IDX.orden.forEach(function (n) { var k = norm(IDX.porNum[n].local); (porNombre[k] = porNombre[k] || []).push(n); });
+  return D.remitos.filter(function (r) { return duenoRemito(r) == null && IDX.vinculo[r.id] !== null; })
+    .map(function (r) { var l = porNombre[norm(r.cliente_nombre)]; return l && l.length === 1 ? [r.id, l[0]] : null; }).filter(Boolean);
+}
+function vincularExactos() {
+  var l = exactos();
+  if (!confirm('¿Vincular ' + l.length + ' remitos a su cliente? Cada uno tiene exactamente el mismo nombre que un solo cliente. Se puede deshacer de a uno desde la ficha ("No es de acá").')) return;
+  var por = {};
+  l.forEach(function (x) { (por[x[1]] = por[x[1]] || []).push(x[0]); });
+  Object.keys(por).forEach(function (n) {
+    var d = av(n).datos;
+    cambiarAv(+n, { datos: { agregar: (d.agregar || []).concat(por[n].filter(function (id) { return (d.agregar || []).indexOf(id) === -1; })) } });
+  });
+  indexar(); pintar(); aviso(l.length + ' remitos vinculados');
 }
 function vincularSuelto(id, n) { agregarA(n, id); indexar(); pintar(); aviso('Vinculado a ' + cliente(n).local); }
 function elegirCliente(id) {
@@ -758,11 +920,12 @@ function armarSubida() {
   var clientes = D.clientes.map(function (o) {
     var c = cliente(o.num), a = av(o.num), r = rutaDe(o);
     var ruta = { horarios: c.horarios.length ? c.horarios : ['9:00-13:00'], notas: c.ruta_notas || '' };
+    if (c.cierra.length) ruta.cierra = c.cierra.slice().sort();
     return {
-      num: o.num, num_str: c.num_str, local: (c.local || '').trim() || '(sin nombre)', dir: c.dir || null, loc: c.loc || null,
+      num: o.num, num_str: c.num_str, local: (c.local || '').trim() || '(sin nombre)', dir: c.dir || null, loc: c.loc || null, partido: c.partido || null,
       tel: c.tel || null, tel2: c.tel2 || null, rubro: c.rubro || null, duenio: c.duenio || null, ruta: ruta,
       exhibidores: c.exhibidores != null ? +c.exhibidores || 0 : 1, activo: a.estado === 'baja' ? false : o.activo !== false,
-      grupo: c.grupo || null, avisar_antes: +o.avisar_antes || 0, aviso_aumento: !!o.aviso_aumento, aviso_aumento_fecha: iso(o.aviso_aumento_fecha),
+      grupo: c.grupo || null, avisar_antes: +c.avisar_antes || 0, aviso_aumento: !!o.aviso_aumento, aviso_aumento_fecha: iso(o.aviso_aumento_fecha),
       fecha: iso(o.fecha) || (o.created_at ? o.created_at.slice(0, 10) : null), lat: c.lat != null ? c.lat : null, lng: c.lng != null ? c.lng : null,
       revisado_at: a.estado === 'aprobado' || a.estado === 'baja' ? (a.actualizado || ahora) : null, created_at: o.created_at || ahora
     };
