@@ -509,7 +509,7 @@ function verCalle(n) {
 /* Google Maps siempre en la MISMA pestaña (se llama "gmaps"): cada vez que tocás un botón de Maps
    se reusa esa pestaña en vez de abrir otra. */
 function abrirMaps(q) {
-  var w = window.open(pareceLink(q) ? q : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q), 'gmaps');
+  var w = window.open(/^\s*https?:\/\//.test(q) ? q.trim() :'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q), 'gmaps');
   if (w) w.focus();
 }
 /* Busca en Maps lo escrito arriba del mapa (o la dirección de la ficha) y lo deja copiado */
