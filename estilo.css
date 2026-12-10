@@ -58,6 +58,9 @@ input, select, textarea { font: inherit; font-size: 16px; }
 .item.sel { background: var(--rosa-suave); }
 .item .l1 { display: flex; gap: 6px; align-items: center; font-size: 15px; font-weight: 600; }
 .item .l2 { font-size: 13px; color: var(--gris); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .l3.debe { font-size: 13px; color: var(--rosa); font-weight: 600; margin-top: 2px; }
+.grupo-cab { position: sticky; top: 0; z-index: 1; padding: 7px 12px; font-size: 13px; font-weight: 700; background: var(--solo); border-bottom: 1px solid var(--borde); }
+.grupo-cab span { font-weight: 500; color: var(--gris); }
 .cod { font-size: 11px; color: var(--gris); font-weight: 500; }
 .punto { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--borde); }
 .punto.aprobado { background: var(--ok); } .punto.revisar { background: var(--warn); } .punto.baja { background: #999; }

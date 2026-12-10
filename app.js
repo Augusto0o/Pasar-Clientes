@@ -169,7 +169,8 @@ function cliente(num) {
     horarios: Array.isArray(d.horarios) ? d.horarios : (Array.isArray(r.horarios) ? r.horarios : []), ruta_notas: sinNotaAvisar(d.ruta_notas != null ? d.ruta_notas : (r.notas || ''), avisar),
     exhibidores: d.exhibidores != null ? d.exhibidores : c.exhibidores, activo: c.activo !== false,
     probador: d.probador != null ? !!d.probador : !!c.probador_cremas, nota: d.nota != null ? d.nota : (c.notas || ''),
-    con_deuda: !!d.con_deuda, a_revisar: !!d.a_revisar, retirar_exhibidor: !!d.retirar_exhibidor,
+    // Con deuda arranca tildado si algún remito suyo dice deuda y no está saldado; a mano se puede cambiar
+    con_deuda: d.con_deuda != null ? !!d.con_deuda : debe(num) > 0, a_revisar: !!d.a_revisar, retirar_exhibidor: !!d.retirar_exhibidor,
     avisar_antes: avisar, cierra: Array.isArray(d.cierra) ? d.cierra : (Array.isArray(r.cierra) ? r.cierra : []), aviso_aumento: c.aviso_aumento, aviso_aumento_fecha: c.aviso_aumento_fecha,
     lat: pt ? d.lat : undefined, lng: pt ? d.lng : undefined, punto: pt ? d.punto : undefined, punto_tipo: pt ? d.punto_tipo : undefined, grupo: titulo(d.grupo || '') || ''
   };
@@ -199,6 +200,8 @@ function partes(r) {
   return [{ tipo: r.pago || 'sin_definir', monto: t, vieja: !!r.saldado }];
 }
 function deuda(r) { return partes(r).reduce(function (s, p) { return s + (p.tipo === 'deuda' && !p.vieja ? p.monto : 0); }, 0); }
+/* Lo que debe el cliente según sus remitos (sin contar los saldados) */
+function debe(num) { return remitosDe(num).reduce(function (s, r) { return s + (r.saldado ? 0 : deuda(r)); }, 0); }
 /* Contra el nombre nuevo y el de la base vieja: cambiar el nombre no tiene que marcar remitos como ajenos */
 function parecidoCli(nombre, num) { return Math.max(parecido(nombre, cliente(num).local), parecido(nombre, IDX.porNum[num].local)); }
 function posibles(num) {
@@ -321,20 +324,33 @@ async function arrancar() {
 function salir() { localStorage.removeItem('pc_ses_vieja'); localStorage.removeItem('pc_ses_nueva'); location.reload(); }
 
 /* Clientes */
-var FILTROS = [['pendiente', 'Por revisar'], ['problemas', 'Con avisos'], ['revisar', 'A revisar'], ['aprobado', 'Aprobados'], ['baja', 'De baja'], ['todos', 'Todos']];
+/* "Deuda en remitos" y "Sucursales" muestran clientes de cualquier estado; Sucursales los ordena por grupo */
+var FILTROS = [['pendiente', 'Por revisar'], ['problemas', 'Con avisos'], ['revisar', 'A revisar'], ['aprobado', 'Aprobados'], ['baja', 'De baja'],
+  ['deuda', 'Deuda en remitos'], ['grupos', 'Sucursales'], ['todos', 'Todos']];
+function enFiltro(n, f) {
+  var e = av(n).estado;
+  if (f === 'todos') return true;
+  if (f === 'problemas') return e === 'pendiente' && aCorregir(n).length > 0;
+  if (f === 'deuda') return debe(n) > 0;
+  if (f === 'grupos') return !!cliente(n).grupo;
+  return e === f;
+}
 function visibles() {
   var b = norm(UI.busca);
-  return IDX.orden.filter(function (n) {
-    var e = av(n).estado, c = cliente(n);
-    if (UI.filtro === 'problemas') { if (e !== 'pendiente' || !aCorregir(n).length) return false; }
-    else if (UI.filtro !== 'todos' && e !== UI.filtro) return false;
+  var l = IDX.orden.filter(function (n) {
+    var c = cliente(n);
+    if (!enFiltro(n, UI.filtro)) return false;
     if (b) { var txt = norm([c.local, c.dir, c.loc, c.partido, c.num_str, c.cod_viejo, c.tel, c.duenio, c.grupo].join(' ')); if (txt.indexOf(b) === -1) return false; }
     return true;
   });
+  if (UI.filtro === 'grupos') l.sort(function (x, y) { return norm(cliente(x).grupo).localeCompare(norm(cliente(y).grupo), 'es') || IDX.orden.indexOf(x) - IDX.orden.indexOf(y); });
+  return l;
 }
 function pintarClientes() {
   var cuenta = { pendiente: 0, aprobado: 0, revisar: 0, baja: 0 };
   IDX.orden.forEach(function (n) { cuenta[av(n).estado]++; });
+  cuenta.deuda = IDX.orden.filter(function (n) { return enFiltro(n, 'deuda'); }).length;
+  cuenta.grupos = IDX.orden.filter(function (n) { return enFiltro(n, 'grupos'); }).length;
   var hechos = cuenta.aprobado + cuenta.baja, total = IDX.orden.length;
   var lista = visibles();
   if (!$('lista')) {
@@ -355,12 +371,20 @@ function pintarClientes() {
 }
 function pintarLista(lista) {
   lista = lista || visibles();
-  var tope = 300;
+  var tope = 300, grupoAnt = null;
   $('lista').innerHTML = lista.length ? lista.slice(0, tope).map(function (n) {
-    var c = cliente(n), e = av(n).estado, pr = e === 'pendiente' ? problemas(n) : [];
-    return '<button class="item' + (UI.sel === n ? ' sel' : '') + '" onclick="abrir(' + n + ')">' +
+    var c = cliente(n), e = av(n).estado, pr = e === 'pendiente' ? problemas(n) : [], cab = '';
+    // En "Sucursales": un título por grupo, con cuántos locales tiene
+    if (UI.filtro === 'grupos' && norm(c.grupo) !== grupoAnt) {
+      grupoAnt = norm(c.grupo);
+      var cant = lista.filter(function (x) { return norm(cliente(x).grupo) === grupoAnt; }).length;
+      cab = '<div class="grupo-cab">' + esc(c.grupo) + ' <span>' + cant + (cant === 1 ? ' local' : ' locales') + '</span></div>';
+    }
+    // En "Deuda en remitos": cuánto debe y si la marca "con deuda" quedó destildada a mano
+    var debeTxt = UI.filtro === 'deuda' ? '<div class="l3 debe">Debe ' + plata(debe(n)) + (c.con_deuda ? '' : ' · "Cliente con deuda" destildado') + '</div>' : '';
+    return cab + '<button class="item' + (UI.sel === n ? ' sel' : '') + '" onclick="abrir(' + n + ')">' +
       '<div class="l1"><span class="punto ' + e + '"></span>' + esc(c.local || '(sin nombre)') + ' <span class="cod">' + esc(c.num_str) + '</span></div>' +
-      '<div class="l2">' + (c.grupo ? esc(c.grupo) + ' · ' : '') + esc([c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', ') || 'Sin dirección') + '</div>' +
+      '<div class="l2">' + (c.grupo ? esc(c.grupo) + ' · ' : '') + esc([c.dir, c.loc, c.partido !== c.loc ? c.partido : ''].filter(Boolean).join(', ') || 'Sin dirección') + '</div>' + debeTxt +
       (pr.length ? '<div class="marcas">' + pr.slice(0, 4).map(avisoHTML).join('') + (pr.length > 4 ? '<span class="m">+' + (pr.length - 4) + '</span>' : '') + '</div>' : '') +
       '</button>';
   }).join('') + (lista.length > tope ? '<div class="vacio">Y ' + (lista.length - tope) + ' más: buscá para encontrarlos.</div>' : '')
