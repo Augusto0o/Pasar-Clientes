@@ -3,6 +3,7 @@
   --gris: #7a6f74; --borde: #ece4e8; --ok: #16a34a; --ok-suave: #e7f6ec; --warn: #c2410c; --warn-suave: #fdf0e7;
   --info: #2563eb; --info-suave: #e8effd; --radio: 12px;
   --av-mapa: #dc2626; --av-mapa-s: #fdecec; --av-suc: #0f766e; --av-suc-s: #e3f4f1; --av-dato: #92650a; --av-dato-s: #fbf3dc; --av-prob: #7c3aed; --av-prob-s: #f1eafe;
+  --av-ret: #4338ca; --av-ret-s: #eceafd; --av-rev: #475569; --av-rev-s: #eef1f5;
   --campo: #fff; --solo: #f6f2f4; --barra: #a93a75; --abajo: rgba(250,247,248,.94); --nota: #fbf2f7; --nota-txt: #8a2f68; --anot: #fff8e8; --anot-borde: #f1dfb5;
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -82,6 +83,13 @@ input, select, textarea { font: inherit; font-size: 16px; }
 .m.av-dato { background: var(--av-dato-s); color: var(--av-dato); }
 .m.av-avisar { background: var(--info-suave); color: var(--info); }
 .m.av-probador { background: var(--av-prob-s); color: var(--av-prob); }
+.m.av-retirar { background: var(--av-ret-s); color: var(--av-ret); }
+.m.av-deuda { background: var(--rosa-suave); color: var(--rosa); font-weight: 600; }
+.m.av-revisar { background: var(--av-rev-s); color: var(--av-rev); font-weight: 600; }
+.rem-busca { max-width: 720px; display: flex; flex-direction: column; }
+.rem-busca input { margin: 10px 12px 8px; padding: 9px 11px; border: 1px solid var(--borde); border-radius: 9px; background: var(--campo); color: var(--texto); font-size: 16px; }
+.rb-l { overflow: auto; padding: 0 12px 12px; flex: 1; }
+.tildes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 12px; margin-bottom: 6px; }
 .tilde { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .tilde input { width: 18px; height: 18px; flex: none; accent-color: var(--rosa); }
 .campo-tilde { margin: 2px 0 6px; font-size: 14px; }
@@ -231,6 +239,7 @@ body.oscuro {
   --rosa: #d0629d; --rosa-suave: #3b2232; --fondo: #141114; --tarjeta: #1f1a1e; --texto: #f1eaee;
   --gris: #a99ca3; --borde: #3a3238; --ok: #22c55e; --ok-suave: #16301f; --warn: #f2915a; --warn-suave: #3b2417;
   --av-mapa: #f87171; --av-mapa-s: #3b1a1c; --av-suc: #2dd4bf; --av-suc-s: #133430; --av-dato: #facc15; --av-dato-s: #3a3214; --av-prob: #b794f6; --av-prob-s: #2c2142;
+  --av-ret: #a5b4fc; --av-ret-s: #23244a; --av-rev: #cbd5e1; --av-rev-s: #2a2f38;
   --info: #60a5fa; --info-suave: #1a2a45; --campo: #2a2329; --solo: #1a1619; --barra: #5e1f42; --abajo: rgba(20,17,20,.92);
   --nota: #33202c; --nota-txt: #f0a8cf; --anot: #2e2717; --anot-borde: #5a4a22;
   color-scheme: dark;

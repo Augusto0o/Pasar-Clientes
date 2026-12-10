@@ -167,7 +167,9 @@ function cliente(num) {
     rubro: d.rubro != null ? rubroCanon(d.rubro) : (rubroCanon(c.rubro) || rubroDelNombre(d.local != null ? d.local : c.local)), dir: titulo(d.dir != null ? d.dir : c.dir), loc: sl.loc, partido: d.partido != null ? partidoCanon(d.partido) : sl.partido,
     tel: d.tel != null ? d.tel : c.tel, tel2: d.tel2 != null ? d.tel2 : c.tel2,
     horarios: Array.isArray(d.horarios) ? d.horarios : (Array.isArray(r.horarios) ? r.horarios : []), ruta_notas: sinNotaAvisar(d.ruta_notas != null ? d.ruta_notas : (r.notas || ''), avisar),
-    exhibidores: d.exhibidores != null ? d.exhibidores : c.exhibidores, activo: c.activo !== false, probador: !!d.probador,
+    exhibidores: d.exhibidores != null ? d.exhibidores : c.exhibidores, activo: c.activo !== false,
+    probador: d.probador != null ? !!d.probador : !!c.probador_cremas, nota: d.nota != null ? d.nota : (c.notas || ''),
+    con_deuda: !!d.con_deuda, a_revisar: !!d.a_revisar, retirar_exhibidor: !!d.retirar_exhibidor,
     avisar_antes: avisar, cierra: Array.isArray(d.cierra) ? d.cierra : (Array.isArray(r.cierra) ? r.cierra : []), aviso_aumento: c.aviso_aumento, aviso_aumento_fecha: c.aviso_aumento_fecha,
     lat: pt ? d.lat : undefined, lng: pt ? d.lng : undefined, punto: pt ? d.punto : undefined, punto_tipo: pt ? d.punto_tipo : undefined, grupo: titulo(d.grupo || '') || ''
   };
@@ -204,8 +206,8 @@ function posibles(num) {
   return IDX.sueltos.filter(function (r) { return duenoRemito(r) == null && IDX.vinculo[r.id] !== null && parecido(r.cliente_nombre, c.local) >= .6; });
 }
 /* Avisos de la ficha, cada uno con su tipo (y su color en estilo.css: .av-<tipo>).
-   "probador" y "avisar" son datos para tener presentes, no algo para corregir: no cuentan en el filtro "Con avisos" */
-var AVISO_INFO = ['probador', 'avisar'];
+   Los que se tildan a mano son datos para tener presentes, no algo para corregir: no cuentan en el filtro "Con avisos" */
+var AVISO_INFO = ['probador', 'avisar', 'retirar', 'deuda', 'revisar'];
 function problemas(num) {
   var c = cliente(num), p = [];
   function sumar(tipo, t) { p.push({ tipo: tipo, t: t }); }
@@ -222,6 +224,9 @@ function problemas(num) {
   var tl = telefonos(num); if (tl.ultimo && !tl.ultimo.ficha) sumar('dato', 'En el último remito usó otro teléfono: ' + tl.ultimo.tel);
   if (c.avisar_antes) sumar('avisar', 'Hay que avisarle ' + (c.avisar_antes === 1 ? '1 día' : c.avisar_antes === 7 ? 'una semana' : c.avisar_antes + ' días') + ' antes de ir');
   if (c.probador) sumar('probador', 'Tiene probador de crema de ordeñe');
+  if (c.retirar_exhibidor) sumar('retirar', 'Retirarle el exhibidor');
+  if (c.con_deuda) sumar('deuda', 'Cliente con deuda');
+  if (c.a_revisar) sumar('revisar', 'Cliente a revisar');
   return p;
 }
 function aCorregir(num) { return problemas(num).filter(function (x) { return AVISO_INFO.indexOf(x.tipo) === -1; }); }
@@ -405,7 +410,8 @@ function pintarFicha() {
       horariosHTML(c) + '<div class="fila">' + cierraHTML(c) + avisarHTML(c) + '</div>' +
       '<div class="fila">' + campo('tel', 'Teléfono', 'tel') + campo('tel2', 'Otro teléfono', 'tel') + '</div>' + telefonosHTML(n) +
       '<div class="fila fila-exh">' + lista('exhibidores', 'Exhibidores', ['0', '1', '2', '3', '4']) + campo('ruta_notas', 'Notas de la ruta') + '</div>' +
-      probadorHTML(c) +
+      tildesHTML(c) +
+      '<label class="campo"><span>Nota del cliente <small>· se pasa a la base nueva</small></span><textarea data-k="nota" rows="2" onchange="editar(\'nota\',this.value)">' + esc(c.nota) + '</textarea></label>' +
     '</div>' +
     '<div class="tarjeta t-mapa"><h2>En el mapa</h2>' +
       '<p class="paso-maps">1. Buscalo en Google Maps · 2. En Maps, tocá el local y copiá el link · 3. Tocá <b>Pegar link de Maps</b>.</p>' +
@@ -420,6 +426,7 @@ function pintarFicha() {
       '<div class="resumen"><span><b>' + rem.length + '</b> remitos</span><span>Debe <b style="color:' + (deudaT ? 'var(--warn)' : 'inherit') + '">' + plata(deudaT) + '</b></span>' +
       (ultimo ? '<span>Último: <b>' + fechaCorta(ultimo.fecha) + '</b></span>' : '') + '</div>' +
       (rem.length ? rem.map(function (r) { return filaRemito(r, n); }).join('') : '<div class="vacio" style="padding:10px">No tiene remitos.</div>') +
+      '<div style="margin-top:8px"><button class="btn chico" onclick="buscarRemito(' + n + ')">+ Agregar un remito a mano…</button></div>' +
     '</div>' +
     (pos.length ? '<div class="tarjeta"><h2>Remitos sin cliente que parecen de acá</h2><p>Tienen un nombre parecido. Si son de este cliente, vinculalos.</p>' +
       pos.map(function (r) { return filaRemito(r, n, true); }).join('') +
@@ -669,11 +676,16 @@ function avisarHTML(c) {
   return '<label class="campo"><span>Avisarle antes de ir</span><select onchange="cambiarAv(UI.sel,{datos:{avisar_antes:+this.value}});pintarFicha();pintarLista()">' +
     ops.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
 }
-/* Probador de crema de ordeñe en el local: destildado salvo que lo tildes */
-function probadorHTML(c) {
-  return '<label class="tilde campo-tilde"><input type="checkbox"' + (c.probador ? ' checked' : '') +
-    ' onchange="cambiarAv(UI.sel,{datos:{probador:this.checked}});pintarFicha();pintarLista()"> Tiene probador de crema de ordeñe</label>';
+/* Tildes que pasan a la base nueva (todas destildadas salvo que las tildes) */
+var TILDES = [['probador', 'Tiene probador de crema de ordeñe'], ['retirar_exhibidor', 'Retirarle el exhibidor la próxima vez que pase'],
+  ['con_deuda', 'Cliente con deuda'], ['a_revisar', 'Cliente a revisar']];
+function tildesHTML(c) {
+  return '<div class="tildes">' + TILDES.map(function (t) {
+    return '<label class="tilde campo-tilde"><input type="checkbox"' + (c[t[0]] ? ' checked' : '') +
+      ' onchange="tildar(\'' + t[0] + '\',this.checked)"> ' + t[1] + '</label>';
+  }).join('') + '</div>';
 }
+function tildar(k, si) { var o = {}; o[k] = si; cambiarAv(UI.sel, { datos: o }); pintarFicha(); pintarLista(); }
 function editar2(n, k, v) { var o = {}; o[k] = v; cambiarAv(n, { datos: o }); pintarLista(); }
 /* Número de cliente provisorio: P-0123 (sale del número de la base vieja: único y no cambia).
    El código definitivo se arma cuando se creen las hojas de ruta. */
@@ -934,6 +946,43 @@ function agregarA(n, id) {
   Object.keys(AV).forEach(function (k) { if (+k !== n && (AV[k].datos.agregar || []).indexOf(id) !== -1) cambiarAv(+k, { datos: { agregar: AV[k].datos.agregar.filter(function (x) { return x !== id; }) } }); });
 }
 function vincular(id, n) { agregarA(n, id); indexar(); pintar(); }
+/* Agregar a mano cualquier remito (sin cliente o de otro cliente): se busca por nombre, fecha, monto o número */
+function buscarRemito(n) {
+  var m = document.createElement('div'); m.className = 'sv-fondo';
+  m.innerHTML = '<div class="sv-caja rem-busca"><div class="sv-cab"><b>Agregar un remito a ' + esc(cliente(n).local) + '</b><button class="btn chico" id="rb-cerrar">Cerrar</button></div>' +
+    '<input id="rb-q" type="search" placeholder="Nombre, fecha (dd/mm), monto o número de remito" oninput="listarRemitos(' + n + ',this.value)">' +
+    '<div id="rb-l" class="rb-l"></div></div>';
+  m.onclick = function (e) { if (e.target === m) m.remove(); };
+  document.body.appendChild(m);
+  $('rb-cerrar').onclick = function () { m.remove(); };
+  listarRemitos(n, ''); $('rb-q').focus();
+}
+function listarRemitos(n, q) {
+  var b = norm(q), dig = String(q || '').replace(/\D/g, '');
+  var l = D.remitos.filter(function (r) {
+    if (duenoRemito(r) === n) return false;
+    if (!b) return duenoRemito(r) == null;            // sin buscar: los que no tienen cliente
+    var dn = duenoRemito(r);
+    var txt = norm([r.cliente_nombre, r.cliente_dir, dn != null ? cliente(dn).local : '', fechaCorta(r.fecha || r.created_at)].join(' '));
+    return txt.indexOf(b) !== -1 || (dig && (String(r.id) === dig || String(Math.round(+r.total || 0)) === dig));
+  }).sort(function (x, y) { return (iso(y.fecha) || '').localeCompare(iso(x.fecha) || '') || y.id - x.id; });
+  $('rb-l').innerHTML = l.length ? l.slice(0, 60).map(function (r) {
+    var dn = duenoRemito(r);
+    return '<div class="remito"><span class="f">' + fechaCorta(r.fecha || r.created_at) + '</span><span class="d">' + esc(r.cliente_nombre || '(sin nombre)') +
+      '<small>' + (dn != null ? 'Hoy está en ' + esc(cliente(dn).local) + ' ' + esc(cliente(dn).num_str) : 'Sin cliente') + ' · N° ' + r.id + '</small></span>' +
+      '<span class="t">' + totalRemito(r) + '</span><button class="btn chico" onclick="verRemito(' + r.id + ')">Ver</button>' +
+      '<button class="btn chico prim" onclick="agregarRemito(' + r.id + ',' + n + ')">Agregar</button></div>';
+  }).join('') + (l.length > 60 ? '<div class="vacio" style="padding:10px">Y ' + (l.length - 60) + ' más: buscá más preciso.</div>' : '')
+    : '<div class="vacio" style="padding:10px">' + (b ? 'No encontré remitos con eso.' : 'No hay remitos sin cliente. Buscá por nombre, fecha o monto para traer uno de otro cliente.') + '</div>';
+}
+function agregarRemito(id, n) {
+  var r = D.remitos.find(function (x) { return x.id === id; }), dn = duenoRemito(r);
+  if (dn != null && !confirm('Este remito hoy está en ' + cliente(dn).local + '. ¿Lo paso a ' + cliente(n).local + '?')) return;
+  agregarA(n, id);   // lo agregado a mano gana sobre el cliente que traía de la base vieja
+  indexar(); pintar();
+  var q = $('rb-q'); if (q) listarRemitos(n, q.value);
+  aviso('Remito agregado a ' + cliente(n).local);
+}
 function vincularTodos(n) { posibles(n).forEach(function (r) { agregarA(n, r.id); }); indexar(); pintar(); }
 function desvincular(id, n) {
   var d = av(n).datos; cambiarAv(n, { datos: { quitar: (d.quitar || []).concat([id]), agregar: (d.agregar || []).filter(function (x) { return x !== id; }) } });
@@ -1031,9 +1080,20 @@ function elegirCliente(id) {
 
 /* ── Subir todo ─────────────────────────────────────────── */
 function cfg(k) { var f = D.config.find(function (x) { return x.key === k; }); return f ? f.value : null; }
+/* Qué se sube: solo los revisados o todos, qué datos, y si se pisan los que ya están en la base nueva */
+var SUBIR = leerLS('pc_subir', null) || { quien: 'revisados', datos: { clientes: true, remitos: true, sueltos: false, pagos: true, compras: true, gastos: true, tareas: true, config: true }, pisar: false };
+var DATOS_SUBIR = [['clientes', 'Clientes'], ['remitos', 'Remitos de esos clientes'], ['sueltos', 'Remitos sin cliente (conviene al final, cuando ya vinculaste los que van)'], ['pagos', 'Cobros de esos remitos'],
+  ['compras', 'Pedidos al proveedor'], ['gastos', 'Gastos'], ['tareas', 'Pendientes sin hacer'], ['config', 'Configuración y aumento vigente']];
+function opcionSubir(k, v) {
+  if (k === 'quien' || k === 'pisar') SUBIR[k] = v; else SUBIR.datos[k] = v;
+  guardarLS('pc_subir', SUBIR); pintarSubir();
+}
+function revisado(n) { var e = av(n).estado; return e === 'aprobado' || e === 'baja'; }
 function armarSubida() {
   var ahora = new Date().toISOString();
-  var clientes = D.clientes.map(function (o) {
+  var quien = D.clientes.filter(function (o) { return SUBIR.quien === 'todos' || revisado(o.num); }), van = {};
+  quien.forEach(function (o) { van[o.num] = 1; });
+  var clientes = quien.map(function (o) {
     var c = cliente(o.num), a = av(o.num), r = rutaDe(o);
     var ruta = { horarios: c.horarios.length ? c.horarios : ['9:00-13:00'], notas: c.ruta_notas || '' };
     if (c.cierra.length) ruta.cierra = c.cierra.slice().sort();
@@ -1041,12 +1101,16 @@ function armarSubida() {
       num: o.num, num_str: c.num_str, local: (c.local || '').trim() || '(sin nombre)', dir: c.dir || null, loc: c.loc || null, partido: c.partido || null,
       tel: c.tel || null, tel2: c.tel2 || null, rubro: c.rubro || null, duenio: c.duenio || null, ruta: ruta,
       exhibidores: c.exhibidores != null ? +c.exhibidores || 0 : 1, activo: a.estado === 'baja' ? false : o.activo !== false,
-      grupo: c.grupo || null, avisar_antes: +c.avisar_antes || 0, probador_ordenie: !!c.probador, aviso_aumento: !!o.aviso_aumento, aviso_aumento_fecha: iso(o.aviso_aumento_fecha),
+      grupo: c.grupo || null, avisar_antes: +c.avisar_antes || 0, probador_ordenie: !!c.probador,
+      notas: (c.nota || '').trim() || null, con_deuda: c.con_deuda, a_revisar: c.a_revisar || a.estado === 'revisar', retirar_exhibidor: c.retirar_exhibidor, aviso_aumento: !!o.aviso_aumento, aviso_aumento_fecha: iso(o.aviso_aumento_fecha),
       fecha: iso(o.fecha) || (o.created_at ? o.created_at.slice(0, 10) : null), lat: c.lat != null ? c.lat : null, lng: c.lng != null ? c.lng : null,
       revisado_at: a.estado === 'aprobado' || a.estado === 'baja' ? (a.actualizado || ahora) : null, created_at: o.created_at || ahora
     };
   });
-  var remitos = D.remitos.map(function (r) {
+  var remitos = D.remitos.filter(function (r) {
+    var dn = duenoRemito(r);
+    return dn == null ? SUBIR.datos.sueltos : SUBIR.datos.remitos && van[dn];
+  }).map(function (r) {
     var dn = duenoRemito(r);
     return {
       id: r.id, uid: 'vieja-' + r.id, fecha: iso(r.fecha) || (r.created_at || ahora).slice(0, 10), cliente_num: dn,
@@ -1057,44 +1121,61 @@ function armarSubida() {
       sin_cliente: dn == null, anterior: true, created_at: r.created_at || ahora
     };
   });
-  var pagos = D.pagos.map(function (p) { return { id: p.id, remito_id: p.remito_id, cliente_nombre: p.cliente_nombre, monto: +p.monto || 0, medio: p.medio, alias: p.alias, fecha: iso(p.fecha), anterior: true, created_at: p.created_at || ahora }; });
+  var vanRem = {}; remitos.forEach(function (r) { vanRem[r.id] = 1; });
+  var pagos = D.pagos.filter(function (p) { return p.remito_id == null || vanRem[p.remito_id]; }).map(function (p) { return { id: p.id, remito_id: p.remito_id, cliente_nombre: p.cliente_nombre, monto: +p.monto || 0, medio: p.medio, alias: p.alias, fecha: iso(p.fecha), anterior: true, created_at: p.created_at || ahora }; });
   var compras = D.compras.map(function (x) { return { id: x.id, fecha: iso(x.fecha), tipo: x.tipo, items: json(x.items), total_unidades: +x.total_unidades || 0, total_costo: +x.total_costo || 0, notas: x.notas, created_at: x.created_at || ahora }; });
   var gastos = D.gastos.map(function (g) {
     return { id: g.id, descripcion: g.descripcion, categoria: g.categoria, monto: +g.monto || 0, fecha: iso(g.fecha), notas: g.notas, pagos_detalle: json(g.pagos_detalle),
       pagado_por: g.pagado_por, reparto: json(g.reparto), parte_empresa: g.parte_empresa, parte_personal: g.parte_personal, pagado: g.pagado !== false,
       pagado_fecha: iso(g.pagado_fecha), reintegrado: !!g.reintegrado, reintegrado_fecha: iso(g.reintegrado_fecha), compra_id: g.compra_id, created_at: g.created_at || ahora };
   });
-  var tareas = D.tareas.filter(function (t) { return !t.hecha; }).map(function (t) { return { id: t.id, texto: t.texto, tipo: t.tipo || 'otro', cliente_nombre: t.cliente_nombre, loc: t.loc, hecha: false, created_at: t.created_at || ahora }; });
+  var tareas = (SUBIR.datos.tareas ? D.tareas : []).filter(function (t) { return !t.hecha; }).map(function (t) { return { id: t.id, texto: t.texto, tipo: t.tipo || 'otro', cliente_nombre: t.cliente_nombre, loc: t.loc, hecha: false, created_at: t.created_at || ahora }; });
+  // Cada cliente con el tilde "retirar exhibidor" genera un pendiente 'retirar' (como lo maneja la gestión).
+  // id = -num: fijo por cliente, así subir dos veces no lo duplica.
+  if (SUBIR.datos.clientes) clientes.forEach(function (c) {
+    if (c.retirar_exhibidor) tareas.push({ id: -c.num, texto: 'Retirar exhibidor', tipo: 'retirar', cliente_nombre: c.local, loc: c.loc, hecha: false, created_at: ahora });
+  });
   var config = D.config.filter(function (x) { return x.key !== 'fecha_inicio' && x.key.indexOf('aumento_') !== 0; });
   var aumento = cfg('aumento_producto') && cfg('aumento_precio_nuevo') ? {
     producto: cfg('aumento_producto'), viejo: +cfg('aumento_precio_viejo') || 0, nuevo: +cfg('aumento_precio_nuevo') || 0,
     sugerido: +cfg('aumento_precio_sugerido') || null, activo: cfg('aumento_activo') !== 'false',
     fecha: D.clientes.map(function (c) { return iso(c.aviso_aumento_fecha); }).filter(Boolean).sort()[0] || new Date().toISOString().slice(0, 10)
   } : null;
-  return { clientes: clientes, remitos: remitos, pagos: pagos, compras: compras, gastos: gastos, tareas: tareas, config: config, aumento: aumento };
+  var s = { clientes: clientes, remitos: remitos, pagos: pagos, compras: compras, gastos: gastos, tareas: tareas, config: config, aumento: aumento };
+  ['clientes', 'pagos', 'compras', 'gastos', 'config'].forEach(function (k) { if (!SUBIR.datos[k]) s[k] = []; });
+  if (!SUBIR.datos.config) s.aumento = null;
+  return s;
 }
 function pintarSubir() {
   var s = armarSubida(), cuenta = { pendiente: 0, aprobado: 0, revisar: 0, baja: 0 };
   IDX.orden.forEach(function (n) { cuenta[av(n).estado]++; });
   var sinPunto = s.clientes.filter(function (c) { return c.lat == null; }).length;
-  var deudaT = D.remitos.reduce(function (t, r) { return t + deuda(r); }, 0);
+  var ids = {}; s.remitos.forEach(function (r) { ids[r.id] = 1; });
+  var deudaT = D.remitos.reduce(function (t, r) { return t + (ids[r.id] ? deuda(r) : 0); }, 0);
+  var cuantos = { clientes: s.clientes.length, remitos: s.remitos.filter(function (r) { return !r.sin_cliente; }).length, sueltos: s.remitos.filter(function (r) { return r.sin_cliente; }).length,
+    pagos: s.pagos.length, compras: s.compras.length, gastos: s.gastos.length, tareas: s.tareas.length, config: s.config.length };
+  function radio(v, t) { return '<label class="tilde"><input type="radio" name="quien"' + (SUBIR.quien === v ? ' checked' : '') + ' onchange="opcionSubir(\'quien\',\'' + v + '\')"> ' + t + '</label>'; }
   $('app').innerHTML = '<div class="caja" style="max-width:560px">' +
-    '<div class="tarjeta"><h2>Qué se va a subir</h2><p>Se lee la base vieja en el momento de subir, así entran también los remitos de hoy. Subir de nuevo no duplica: actualiza.</p>' +
-    paso('Clientes', s.clientes.length + ' (' + cuenta.aprobado + ' aprobados, ' + cuenta.baja + ' de baja, ' + (cuenta.pendiente + cuenta.revisar) + ' sin revisar)') +
-    paso('Sin punto en el mapa', sinPunto) +
-    paso('Remitos (marcados como anteriores)', s.remitos.length + ' · ' + s.remitos.filter(function (r) { return r.sin_cliente; }).length + ' sin cliente') +
-    paso('Deuda que pasa', plata(deudaT)) +
-    paso('Cobros', s.pagos.length) + paso('Pedidos al proveedor', s.compras.length) + paso('Gastos', s.gastos.length) +
-    paso('Pendientes sin hacer', s.tareas.length) + paso('Configuración', s.config.length + ' datos' + (s.aumento ? ' + aumento vigente' : '')) +
-    '</div>' +
-    '<div class="tarjeta"><h2>Subir a la base nueva</h2><p>Los que no revisaste pasan igual, marcados "sin revisar", para revisarlos después en la app.</p>' +
-      '<button class="btn prim" id="btn-subir" onclick="subirTodo()">Subir todo</button><div id="log" style="margin-top:10px"></div></div>' +
+    '<div class="tarjeta"><h2>Qué clientes</h2>' +
+      radio('revisados', 'Solo los revisados: ' + (cuenta.aprobado + cuenta.baja) + ' (' + cuenta.aprobado + ' aprobados, ' + cuenta.baja + ' de baja)') +
+      radio('todos', 'Todos: ' + IDX.orden.length + ' (los ' + (cuenta.pendiente + cuenta.revisar) + ' sin revisar pasan marcados "sin revisar")') + '</div>' +
+    '<div class="tarjeta"><h2>Qué datos</h2><p>Se lee la base vieja en el momento de subir, así entran también los remitos de hoy.</p>' +
+      DATOS_SUBIR.map(function (d) {
+        return '<label class="tilde paso"><span><input type="checkbox"' + (SUBIR.datos[d[0]] ? ' checked' : '') + ' onchange="opcionSubir(\'' + d[0] + '\',this.checked)"> ' + d[1] + '</span><b>' + (SUBIR.datos[d[0]] ? cuantos[d[0]] : '—') + '</b></label>';
+      }).join('') +
+      (SUBIR.datos.clientes ? paso('Clientes sin punto en el mapa', sinPunto) : '') +
+      (s.remitos.length ? paso('Deuda que pasa', plata(deudaT)) : '') +
+      '<label class="tilde" style="margin-top:10px"><input type="checkbox"' + (SUBIR.pisar ? ' checked' : '') + ' onchange="opcionSubir(\'pisar\',this.checked)"> ' +
+        '<span>Volver a subir lo que ya está en la base nueva <small>(pisa lo que se haya cambiado en la app)</small></span></label>' +
+      '<p class="nota" style="margin-top:8px">' + (SUBIR.pisar ? 'Lo que ya estaba en la base nueva se reemplaza con lo de acá.' : 'Lo que ya está en la base nueva no se toca: solo se agrega lo que falta. Así podés subir de a partes.') + '</p></div>' +
+    '<div class="tarjeta"><h2>Subir a la base nueva</h2>' +
+      '<button class="btn prim" id="btn-subir" onclick="subirTodo()">Subir lo elegido</button><div id="log" style="margin-top:10px"></div></div>' +
     '<div style="text-align:center;margin:10px"><button class="btn chico" onclick="salir()">Cerrar sesión</button></div></div>';
 }
 function paso(a, b) { return '<div class="paso"><span>' + a + '</span><b>' + b + '</b></div>'; }
 async function subirTodo() {
   if (Object.keys(PEND).length) await sincronizar();
-  if (!confirm('¿Subir todo a la base nueva? La base vieja no se toca.')) return;
+  if (!confirm('¿Subir lo elegido a la base nueva? La base vieja no se toca.')) return;
   var log = $('log'), btn = $('btn-subir'); btn.disabled = true;
   function linea(t) { log.innerHTML += '<div class="paso"><span>' + t + '</span></div>'; }
   try {
@@ -1103,9 +1184,11 @@ async function subirTodo() {
     var res = await Promise.all(t.map(function (x) { return leerVieja(x); }));
     t.forEach(function (x, i) { D[x] = res[i]; }); indexar();
     var s = armarSubida();
+    /* Sin "pisar", lo que ya está en la base nueva se deja como está (ignore-duplicates) */
     async function lotes(tabla, filas, pk) {
+      if (!filas.length) return;
       for (var i = 0; i < filas.length; i += 400) {
-        await nueva(tabla + '?on_conflict=' + pk, { method: 'POST', body: filas.slice(i, i + 400), prefer: 'resolution=merge-duplicates,return=minimal' });
+        await nueva(tabla + '?on_conflict=' + pk, { method: 'POST', body: filas.slice(i, i + 400), prefer: 'resolution=' + (SUBIR.pisar ? 'merge' : 'ignore') + '-duplicates,return=minimal' });
       }
       linea('✓ ' + tabla + ': ' + filas.length);
     }
@@ -1120,8 +1203,8 @@ async function subirTodo() {
     await lotes('compras', s.compras, 'id');
     await lotes('gastos', s.gastos, 'id');
     await lotes('tareas', s.tareas, 'id');
-    linea('<b>Listo. Avisale a Claude para borrar la tabla provisoria.</b>');
-    aviso('Todo subido');
+    linea('<b>Listo.</b>' + (SUBIR.quien === 'todos' ? ' <b>Cuando termines de subir todo, avisale a Claude para borrar la tabla provisoria.</b>' : ' Podés seguir revisando y subir el resto después.'));
+    aviso('Subido');
   } catch (e) { linea('✗ ' + esc(e.message)); aviso('Se cortó la subida: podés volver a tocar "Subir todo"', true); }
   btn.disabled = false;
 }
