@@ -1104,18 +1104,21 @@ function elegirCliente(id) {
 
 /* ── Subir todo ─────────────────────────────────────────── */
 function cfg(k) { var f = D.config.find(function (x) { return x.key === k; }); return f ? f.value : null; }
-/* Qué se sube: solo los revisados o todos, qué datos, y si se pisan los que ya están en la base nueva */
-var SUBIR = leerLS('pc_subir', null) || { quien: 'revisados', datos: { clientes: true, remitos: true, sueltos: false, pagos: true, compras: true, gastos: true, tareas: true, config: true }, pisar: false };
+/* Qué se sube: solo los aprobados, los revisados (aprobados y de baja) o todos; qué datos, y si se pisan los que ya están en la base nueva */
+var SUBIR = leerLS('pc_subir', null) || { quien: 'aprobados', datos: { clientes: true, remitos: true, sueltos: false, pagos: true, compras: true, gastos: true, tareas: true, config: true }, pisar: false };
 var DATOS_SUBIR = [['clientes', 'Clientes'], ['remitos', 'Remitos de esos clientes'], ['sueltos', 'Remitos sin cliente (conviene al final, cuando ya vinculaste los que van)'], ['pagos', 'Cobros de esos remitos'],
   ['compras', 'Pedidos al proveedor'], ['gastos', 'Gastos'], ['tareas', 'Pendientes sin hacer'], ['config', 'Configuración y aumento vigente']];
 function opcionSubir(k, v) {
   if (k === 'quien' || k === 'pisar') SUBIR[k] = v; else SUBIR.datos[k] = v;
   guardarLS('pc_subir', SUBIR); pintarSubir();
 }
-function revisado(n) { var e = av(n).estado; return e === 'aprobado' || e === 'baja'; }
+function vaEnSubida(n) {
+  var e = av(n).estado;
+  return SUBIR.quien === 'todos' || e === 'aprobado' || (SUBIR.quien === 'revisados' && e === 'baja');
+}
 function armarSubida() {
   var ahora = new Date().toISOString();
-  var quien = D.clientes.filter(function (o) { return SUBIR.quien === 'todos' || revisado(o.num); }), van = {};
+  var quien = D.clientes.filter(function (o) { return vaEnSubida(o.num); }), van = {};
   quien.forEach(function (o) { van[o.num] = 1; });
   var clientes = quien.map(function (o) {
     var c = cliente(o.num), a = av(o.num), r = rutaDe(o);
@@ -1153,11 +1156,19 @@ function armarSubida() {
       pagado_por: g.pagado_por, reparto: json(g.reparto), parte_empresa: g.parte_empresa, parte_personal: g.parte_personal, pagado: g.pagado !== false,
       pagado_fecha: iso(g.pagado_fecha), reintegrado: !!g.reintegrado, reintegrado_fecha: iso(g.reintegrado_fecha), compra_id: g.compra_id, created_at: g.created_at || ahora };
   });
-  var tareas = (SUBIR.datos.tareas ? D.tareas : []).filter(function (t) { return !t.hecha; }).map(function (t) { return { id: t.id, texto: t.texto, tipo: t.tipo || 'otro', cliente_nombre: t.cliente_nombre, loc: t.loc, hecha: false, created_at: t.created_at || ahora }; });
+  // Cliente del pendiente: la base vieja solo tiene el nombre; se vincula si un solo cliente se llama así
+  var porNombre = {};
+  D.clientes.forEach(function (o) { var k = norm(cliente(o.num).local); if (k) porNombre[k] = porNombre[k] === undefined ? o.num : null; });
+  // Los pendientes de un cliente que no sube esta vez quedan para cuando suba (mismo id: no se duplica)
+  var tareas = (SUBIR.datos.tareas ? D.tareas : []).filter(function (t) { return !t.hecha; }).map(function (t) {
+    var cn = t.cliente_num != null ? t.cliente_num : porNombre[norm(t.cliente_nombre)];
+    if (cn != null && !van[cn]) return null;
+    return { id: t.id, texto: t.texto, tipo: t.tipo || 'otro', cliente_nombre: t.cliente_nombre, cliente_num: cn != null ? cn : null, loc: t.loc, hecha: false, created_at: t.created_at || ahora };
+  }).filter(Boolean);
   // Cada cliente con el tilde "retirar exhibidor" genera un pendiente 'retirar' (como lo maneja la gestión).
   // id = -num: fijo por cliente, así subir dos veces no lo duplica.
   if (SUBIR.datos.clientes) clientes.forEach(function (c) {
-    if (c.retirar_exhibidor) tareas.push({ id: -c.num, texto: 'Retirar exhibidor', tipo: 'retirar', cliente_nombre: c.local, loc: c.loc, hecha: false, created_at: ahora });
+    if (c.retirar_exhibidor) tareas.push({ id: -c.num, texto: 'Retirar exhibidor', tipo: 'retirar', cliente_nombre: c.local, cliente_num: c.num, loc: c.loc, hecha: false, created_at: ahora });
   });
   var config = D.config.filter(function (x) { return x.key !== 'fecha_inicio' && x.key.indexOf('aumento_') !== 0; });
   var aumento = cfg('aumento_producto') && cfg('aumento_precio_nuevo') ? {
@@ -1181,7 +1192,8 @@ function pintarSubir() {
   function radio(v, t) { return '<label class="tilde"><input type="radio" name="quien"' + (SUBIR.quien === v ? ' checked' : '') + ' onchange="opcionSubir(\'quien\',\'' + v + '\')"> ' + t + '</label>'; }
   $('app').innerHTML = '<div class="caja" style="max-width:560px">' +
     '<div class="tarjeta"><h2>Qué clientes</h2>' +
-      radio('revisados', 'Solo los revisados: ' + (cuenta.aprobado + cuenta.baja) + ' (' + cuenta.aprobado + ' aprobados, ' + cuenta.baja + ' de baja)') +
+      radio('aprobados', 'Solo los aprobados: ' + cuenta.aprobado) +
+      radio('revisados', 'Los revisados: ' + (cuenta.aprobado + cuenta.baja) + ' (' + cuenta.aprobado + ' aprobados, ' + cuenta.baja + ' de baja)') +
       radio('todos', 'Todos: ' + IDX.orden.length + ' (los ' + (cuenta.pendiente + cuenta.revisar) + ' sin revisar pasan marcados "sin revisar")') + '</div>' +
     '<div class="tarjeta"><h2>Qué datos</h2><p>Se lee la base vieja en el momento de subir, así entran también los remitos de hoy.</p>' +
       DATOS_SUBIR.map(function (d) {
